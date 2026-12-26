@@ -3,8 +3,7 @@
 Word-level forced alignment in Rust. It finds when each word of a known text is spoken in a recording, entirely on
 device, on macOS, iOS and Android.
 
-> **Early.** The alignment works and is measured. The interface will still change, and there are no Swift or Kotlin
-> bindings yet.
+> **Early.** The alignment works and is measured. The interface will still change.
 
 ```rust,no_run
 use speech_align::{AlignOptions, Model, ModelOptions, align_file};
