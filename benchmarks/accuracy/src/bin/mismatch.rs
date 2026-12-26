@@ -171,12 +171,17 @@ struct Counts {
 
 fn measure(recordings: &[Recording], words: &[Word], options: &AlignOptions, counts: &mut Counts) {
     let row = Emissions::FRAME_BYTES;
-    let (mut bytes, mut text, mut truth) = (Vec::new(), String::new(), Vec::new());
+    // What is saved is a header and the rows.
+    let header = |emissions: &Emissions| emissions.bytes().len() - emissions.frames() * row;
+    let first = &recordings[0].emissions;
+    let mut bytes = first.bytes()[..header(first)].to_vec();
+    let (mut text, mut truth) = (String::new(), Vec::new());
     for word in words {
-        let start = (bytes.len() / row) as f32 * Emissions::FRAME_SECONDS + word.delay;
+        let start = ((bytes.len() - header(first)) / row) as f32 * Emissions::FRAME_SECONDS + word.delay;
         if word.said {
             let Range { start, end } = word.frames;
-            bytes.extend_from_slice(&recordings[word.source].emissions.bytes()[start * row..end * row]);
+            let emissions = &recordings[word.source].emissions;
+            bytes.extend_from_slice(&emissions.bytes()[header(emissions)..][start * row..end * row]);
         }
         if word.written {
             truth.push((text.len(), word.said.then_some(start)));
@@ -207,12 +212,9 @@ fn measure(recordings: &[Recording], words: &[Word], options: &AlignOptions, cou
 
 fn main() {
     let number = |name: &str| std::env::var(name).ok().and_then(|value| value.parse::<f32>().ok());
-    let usual = AlignOptions::default();
-    let options = AlignOptions {
-        skip_penalty: number("SKIP").unwrap_or(usual.skip_penalty),
-        skip_symbol_penalty: number("SYMBOL").unwrap_or(usual.skip_symbol_penalty),
-        ..usual
-    };
+    let mut options = AlignOptions::default();
+    options.skip_penalty = number("SKIP").unwrap_or(options.skip_penalty);
+    options.skip_symbol_penalty = number("SYMBOL").unwrap_or(options.skip_symbol_penalty);
     let rounds = number("ROUNDS").unwrap_or(3.0) as usize;
     let arguments = std::env::args().skip(1);
     let folders: Vec<String> = arguments.collect();

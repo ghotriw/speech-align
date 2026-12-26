@@ -25,7 +25,13 @@ pub(crate) const BLANK: usize = SYMBOLS - 1;
 const STEPS: usize = HOP / loudness::STEP;
 
 /// How a model listens.
+///
+/// ```
+/// let mut options = speech_align::ModelOptions::default();
+/// options.threads = 2;
+/// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ModelOptions {
     /// Seconds of sound whose symbols are kept from one run of the model. More takes more memory. A Core ML model has a
     /// size of its own: 5 s and 1 s on each side.
@@ -72,7 +78,7 @@ pub enum CoreMlUnits {
 /// What a model heard: log probabilities of every symbol, frame by frame, and how loud the sound was.
 #[derive(Clone)]
 pub struct Emissions {
-    /// For every frame the log probabilities, then the loudness of its steps. A byte each, finer for likely symbols: an
+    /// `HEADER`, then for every frame the log probabilities, then the loudness of its steps. A byte each, finer for likely symbols: an
     /// hour of the Conformer would take 370 MB as f32.
     bytes: Vec<u8>,
 }
@@ -83,46 +89,57 @@ impl std::fmt::Debug for Emissions {
     }
 }
 
+/// What saved emissions begin with. The last byte is the version of the format: it changes with the model too.
+const HEADER: [u8; 8] = *b"SPALIGN\x01";
+
 /// 255 is a log probability of -32.
 const FINENESS: f32 = 45.0;
 static LOG_PROBABILITIES: LazyLock<[f32; 256]> =
     LazyLock::new(|| std::array::from_fn(|byte| -(byte as f32 / FINENESS).powi(2)));
 
 impl Emissions {
-    /// Bytes a frame takes in [`bytes`](Self::bytes).
+    /// Bytes a frame takes in [`bytes`](Self::bytes), after a header.
     pub const FRAME_BYTES: usize = SYMBOLS + STEPS;
     /// Seconds from one frame to the next.
     pub const FRAME_SECONDS: f32 = HOP as f32 / SAMPLE_RATE as f32;
 
     /// What [`bytes`](Self::bytes) gave before.
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, Error> {
-        if !bytes.len().is_multiple_of(Self::FRAME_BYTES) {
-            return Err(Error::InvalidEmissions);
+        match bytes.strip_prefix(&HEADER) {
+            Some(rows) if rows.len().is_multiple_of(Self::FRAME_BYTES) => Ok(Self { bytes }),
+            _ => Err(Error::InvalidEmissions),
         }
-        Ok(Self { bytes })
     }
 
-    /// Everything in here, to be saved: [`FRAME_BYTES`](Self::FRAME_BYTES) a frame. The format may change with the minor version
-    /// of this crate, so keep the version next to the bytes.
+    pub(crate) fn new() -> Self {
+        Self { bytes: HEADER.to_vec() }
+    }
+
+    fn rows(&self) -> &[u8] {
+        &self.bytes[HEADER.len()..]
+    }
+
+    /// Everything in here, to be saved: a header and [`FRAME_BYTES`](Self::FRAME_BYTES) a frame. Another version of this
+    /// crate may have another format, and refuses these then.
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
 
     /// How many frames, of [`FRAME_SECONDS`](Self::FRAME_SECONDS) each.
     pub fn frames(&self) -> usize {
-        self.bytes.len() / Self::FRAME_BYTES
+        self.rows().len() / Self::FRAME_BYTES
     }
 
     /// The most probable symbol of every frame and its log probability.
     pub(crate) fn best(&self) -> impl Iterator<Item = (usize, f32)> {
-        self.bytes.chunks(Self::FRAME_BYTES).map(|row| {
+        self.rows().chunks(Self::FRAME_BYTES).map(|row| {
             let (symbol, &byte) = row[..SYMBOLS].iter().enumerate().min_by_key(|(_, byte)| **byte).expect("symbols");
             (symbol, LOG_PROBABILITIES[usize::from(byte)])
         })
     }
 
     pub(crate) fn get(&self, frame: usize, symbol: usize) -> f32 {
-        LOG_PROBABILITIES[usize::from(self.bytes[frame * Self::FRAME_BYTES + symbol])]
+        LOG_PROBABILITIES[usize::from(self.rows()[frame * Self::FRAME_BYTES + symbol])]
     }
 
     /// How many steps of loudness.
@@ -131,7 +148,7 @@ impl Emissions {
     }
 
     pub(crate) fn loudness(&self, step: usize) -> u8 {
-        self.bytes[step / STEPS * Self::FRAME_BYTES + SYMBOLS + step % STEPS]
+        self.rows()[step / STEPS * Self::FRAME_BYTES + SYMBOLS + step % STEPS]
     }
 
     fn push_silence(&mut self, frames: usize) {
@@ -200,6 +217,9 @@ impl Model {
             {
                 let model = CoreMl::load(path, options.core_ml_units)?;
                 let window = model.samples() as f32 / SAMPLE_RATE as f32 - 2.0 * CORE_ML_CONTEXT;
+                if window < Emissions::FRAME_SECONDS {
+                    return Err(Error::WrongModel { expected: SYMBOLS });
+                }
                 return Ok(Self::new(Backend::CoreMl { model, mel: Mel::new() }, window, CORE_ML_CONTEXT));
             }
         } else {
@@ -247,7 +267,7 @@ impl Model {
 
     /// Listens to 16 kHz mono sound, given in blocks of any size.
     pub fn emissions(&mut self, blocks: impl IntoIterator<Item = Result<Vec<f32>, Error>>) -> Result<Emissions, Error> {
-        let mut emissions = Emissions { bytes: Vec::new() };
+        let mut emissions = Emissions::new();
         in_pieces(blocks, self.window, self.context, HOP, |piece, skipped, frames| {
             self.run(piece, skipped, frames, &mut emissions)
         })?;
@@ -376,13 +396,20 @@ mod tests {
 
     #[test]
     fn damaged_emissions_are_refused() {
-        assert!(matches!(Emissions::from_bytes(vec![0; 1030]), Err(Error::InvalidEmissions)));
-        assert_eq!(Emissions::from_bytes(vec![0; 2058]).unwrap().frames(), 2);
+        let mut emissions = Emissions::new();
+        emissions.push_silence(2);
+        let bytes = emissions.bytes().to_vec();
+        assert_eq!(Emissions::from_bytes(bytes.clone()).unwrap().frames(), 2);
+        let mut other_version = bytes.clone();
+        other_version[7] += 1;
+        for damaged in [&bytes[1..], &bytes[..bytes.len() - 1], &bytes[..5], &other_version, &[]] {
+            assert!(matches!(Emissions::from_bytes(damaged.to_vec()), Err(Error::InvalidEmissions)));
+        }
     }
 
     #[test]
     fn silence_is_blank() {
-        let mut emissions = Emissions { bytes: Vec::new() };
+        let mut emissions = Emissions::new();
         emissions.push_silence(3);
         assert_eq!(emissions.best().collect::<Vec<_>>(), [(BLANK, 0.0); 3]);
         assert!(emissions.get(2, 5) < -30.0);
@@ -390,7 +417,7 @@ mod tests {
 
     #[test]
     fn bytes_keep_probabilities() {
-        let mut emissions = Emissions { bytes: Vec::new() };
+        let mut emissions = Emissions::new();
         let mut scores = [-20.0; SYMBOLS];
         (scores[3], scores[7]) = (5.0, 3.0);
         emissions.push(&scores, &[0.0; HOP]).unwrap();

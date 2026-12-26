@@ -49,6 +49,16 @@ jobs:
           echo "66cfde4ce0b6da9e1a4352e58f0c968f87da23070cf229c81ae0d520cddad2a2  models/conformer.onnx" | shasum -a 256 -c
           MODEL=models/conformer.onnx cargo test --locked --test recording -- --ignored
 
+      - name: Test with the Core ML model
+        if: runner.os == 'macOS'
+        run: |
+          curl -fL --retry 3 -o conformer.zip \
+            https://github.com/ghotriw/speech-align/releases/download/models-1/conformer.mlpackage.zip
+          echo "49644d01ac6368c6ea7933907f0b435834d00bca1da6f191b9897adda1154ad7  conformer.zip" | shasum -a 256 -c
+          unzip -q conformer.zip
+          xcrun coremlcompiler compile conformer.mlpackage models
+          MODEL=models/conformer.mlmodelc cargo test --locked --test recording -- --ignored
+
       - name: Build the documentation
         run: cargo doc --locked --no-deps
         env:

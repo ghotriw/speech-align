@@ -35,7 +35,7 @@ pub enum Error {
     /// An option has a value that makes no sense.
     #[error("the option `{0}` is out of range")]
     InvalidOption(&'static str),
-    /// The bytes are not those of [`Emissions::bytes`](crate::Emissions::bytes).
+    /// The bytes are not those of [`Emissions::bytes`](crate::Emissions::bytes), or of another version of this crate.
     #[error("the saved emissions are damaged or of another version")]
     InvalidEmissions,
     /// The text has no words the model can read.

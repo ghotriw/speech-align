@@ -30,6 +30,7 @@ mod error;
 mod features;
 mod loudness;
 mod model;
+mod mp4;
 mod text;
 mod vocabulary;
 
@@ -43,6 +44,7 @@ pub use model::{CoreMlUnits, Emissions, Model, ModelOptions};
 
 /// A word of the text and when it is said, in seconds from the start of the recording.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct AlignedWord {
     /// The word as it is in the text, without the punctuation around it.
     pub text: String,
@@ -217,7 +219,7 @@ mod tests {
 
     #[test]
     fn an_empty_recording_is_an_error() {
-        let emissions = Emissions::from_bytes(Vec::new()).unwrap();
+        let emissions = Emissions::new();
         assert!(matches!(align(&emissions, "Some text", &AlignOptions::default()), Err(Error::TooShort)));
     }
 }

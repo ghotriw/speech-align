@@ -65,13 +65,10 @@ fn main() {
     let number = |name: &str, or: f32| std::env::var(name).ok().and_then(|value| value.parse().ok()).unwrap_or(or);
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let (model, folders) = arguments.split_first().expect("model and folders");
-    let usual = ModelOptions::default();
-    let options = ModelOptions {
-        window: number("WINDOW", usual.window),
-        context: number("CONTEXT", usual.context),
-        threads: 1,
-        ..usual
-    };
+    let mut options = ModelOptions::default();
+    options.window = number("WINDOW", options.window);
+    options.context = number("CONTEXT", options.context);
+    options.threads = 1;
     let (seconds, raw) = (number("SECONDS", f32::MAX), number("RAW", 0.0) != 0.0);
     let (queue, errors) = (Mutex::new(folders.iter()), Mutex::new(Vec::new()));
     std::thread::scope(|scope| {

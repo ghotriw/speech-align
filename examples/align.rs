@@ -9,13 +9,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let paths: Vec<String> = std::env::args().skip(1).collect();
     let [model, audio, text] = paths.as_slice() else { return Err("usage: align MODEL AUDIO TEXT".into()) };
     let number = |name: &str, or: f32| std::env::var(name).ok().and_then(|value| value.parse().ok()).unwrap_or(or);
-    let usual = ModelOptions::default();
-    let options = ModelOptions {
-        window: number("WINDOW", usual.window),
-        context: number("CONTEXT", usual.context),
-        threads: number("THREADS", usual.threads as f32) as usize,
-        ..usual
-    };
+    let mut options = ModelOptions::default();
+    options.window = number("WINDOW", options.window);
+    options.context = number("CONTEXT", options.context);
+    options.threads = number("THREADS", options.threads as f32) as usize;
     let text = std::fs::read_to_string(text)?;
     let start = Instant::now();
     let mut model = Model::load(model, &options)?;

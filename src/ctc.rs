@@ -9,7 +9,13 @@ use crate::vocabulary::VOCABULARY;
 use crate::{Emissions, Error};
 
 /// How a text is looked for in what the model heard. The defaults were measured; there is seldom a reason to change them.
+///
+/// ```
+/// let mut options = speech_align::AlignOptions::default();
+/// options.skip_penalty = f32::INFINITY; // the recording says everything
+/// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct AlignOptions {
     /// Seconds around the place where a word was heard in which it is looked for.
     pub search: f32,
@@ -115,7 +121,7 @@ pub(crate) fn align(emissions: &Emissions, words: &[Word], options: &AlignOption
         matches(&said, &heard(emissions)).into_iter().map(|(word, frame)| (spoken[word].1, frame)).collect();
     let skips = Skips { start: f64::from(options.skip_penalty), words: costs };
     // The words may not fit between two heard ones when none can be skipped: look further then.
-    let mut search = ((options.search / seconds) as usize).max(1);
+    let mut search = ((options.search / seconds) as usize).clamp(1, frames);
     let path = loop {
         let limits = limits(&places, states.len(), frames, search);
         if limits.iter().map(|(low, high)| high - low + 1).sum::<usize>() > MOST_STEPS {
@@ -409,7 +415,7 @@ mod tests {
     /// A sound with these words, a frame for every part of them, and their first frames and those after the last. `-` is
     /// a frame of blank, `=` one more of the symbol before.
     fn sound(said: &str) -> (Emissions, Vec<(usize, usize)>) {
-        let mut emissions = Emissions::from_bytes(Vec::new()).unwrap();
+        let mut emissions = Emissions::new();
         let (mut words, mut last) = (Vec::<(usize, usize)>::new(), BLANK);
         for token in said.split_whitespace() {
             let symbols = match token {

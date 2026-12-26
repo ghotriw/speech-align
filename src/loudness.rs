@@ -78,7 +78,7 @@ mod tests {
 
     /// Sound of these volumes, a frame of 40 ms each.
     fn sound(volumes: impl IntoIterator<Item = f32>) -> Emissions {
-        let mut emissions = Emissions::from_bytes(Vec::new()).unwrap();
+        let mut emissions = Emissions::new();
         for volume in volumes {
             let sound: Vec<f32> = (0..640).map(|at| volume * (at as f32 * 0.3).sin()).collect();
             emissions.push(&[0.0; 1025], &sound).unwrap();

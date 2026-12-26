@@ -14,12 +14,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let [model, audio, text, window, context, threads, output] = arguments.as_slice() else {
         return Err("usage: phone-bench MODEL AUDIO TEXT WINDOW CONTEXT THREADS OUTPUT".into());
     };
-    let options = ModelOptions {
-        window: window.parse()?,
-        context: context.parse()?,
-        threads: threads.parse()?,
-        ..Default::default()
-    };
+    let mut options = ModelOptions::default();
+    (options.window, options.context, options.threads) = (window.parse()?, context.parse()?, threads.parse()?);
     let run = phone_bench::run(model, audio, text, &options)?;
     std::fs::write(output, run.words)?;
     println!(

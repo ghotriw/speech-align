@@ -24,6 +24,7 @@ Package.resolved
 *.flac
 *.wav
 !/examples/recording.wav
+!/tests/audio/*.m4a
 *.apk
 /benchmarks/phones/fixtures/
 /benchmarks/phones/ios/Fixtures/

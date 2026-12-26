@@ -75,7 +75,8 @@ pub unsafe extern "C" fn phone_bench_run(
     threads: usize,
 ) -> *mut c_char {
     let string = |pointer| unsafe { CStr::from_ptr(pointer) }.to_string_lossy();
-    let options = ModelOptions { window, context, threads, ..Default::default() };
+    let mut options = ModelOptions::default();
+    (options.window, options.context, options.threads) = (window, context, threads);
     let result = run(&string(model), &string(audio), &string(text), &options).and_then(|run| {
         std::fs::write(&*string(output), run.words)?;
         Ok(run.report)

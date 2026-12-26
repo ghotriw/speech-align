@@ -52,7 +52,7 @@ CC-BY-4.0, and does not contain it. An app that ships the model has to name NVID
 
 | | Size | How to get it |
 |---|---|---|
-| Core ML, for iPhone and Mac | 26 MiB | `uv run tools/export_conformer.py models`, then `xcrun coremlcompiler compile models/conformer.mlpackage models` |
+| Core ML, for iOS 18, macOS 15 and later | 26 MiB | [`conformer.mlpackage.zip`](https://github.com/ghotriw/speech-align/releases/download/models-1/conformer.mlpackage.zip), SHA-256 `49644d01ac6368c6ea7933907f0b435834d00bca1da6f191b9897adda1154ad7`. Xcode compiles it into your app; for the command line `xcrun coremlcompiler compile conformer.mlpackage models`. `tools/export_conformer.py` makes it |
 | ONNX, for Android and any CPU | 44 MiB | The download above, SHA-256 `66cfde4ce0b6da9e1a4352e58f0c968f87da23070cf229c81ae0d520cddad2a2` |
 
 Both give the same times.
@@ -73,7 +73,10 @@ Both give the same times.
 - Of single words that are not spoken only a fifth is found, of passages of five words 93 %, and longer ones nearly
   always. The others get a time next to their neighbours.
 - An hour of sound takes 93 MB of memory besides the model. Give a book chapter by chapter.
-- There is no way yet to see the progress or to cancel.
+- To show the progress or to cancel, wrap the blocks of sound that `Model::emissions` takes: count them, or give an error.
+  Only the alignment after it, half a second for an hour of sound on an iPhone, cannot be stopped.
+- AAC in a file without a container (`.aac`) comes out about 0.02 to 0.05 s late: it does not say how much silence the
+  encoder has put first. A part of an MP3 file that is damaged beyond recognition is left out, and what follows is early.
 
 ## Installation
 

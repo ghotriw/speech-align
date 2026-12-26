@@ -9,11 +9,15 @@ use symphonia::core::errors::Error as DecodeError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatReader, TrackType};
 use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::RawValue;
 
-use crate::Error;
+use crate::{Error, mp4};
 
 /// Samples a second of the sound the models hear.
 pub const SAMPLE_RATE: usize = 16_000;
+
+/// Sample rates of real recordings. The memory for changing a rate grows with it.
+const RATES: std::ops::RangeInclusive<usize> = 4_000..=384_000;
 
 /// Blocks of 16 kHz mono samples of an audio file.
 pub struct FileAudio {
@@ -21,8 +25,14 @@ pub struct FileAudio {
     decoder: Box<dyn AudioDecoder>,
     track: u32,
     interleaved: Vec<f32>,
+    /// Samples of the last packet. Packets of one file are alike, but for the last one.
+    length: usize,
     rate: Option<(usize, Rate)>,
     finished: bool,
+    /// Samples of silence to give first.
+    silence: usize,
+    /// Samples at the start that are not part of the recording.
+    skip: usize,
 }
 
 impl std::fmt::Debug for FileAudio {
@@ -32,7 +42,8 @@ impl std::fmt::Debug for FileAudio {
 }
 
 impl FileAudio {
-    /// Opens an MP3, AAC, ALAC, FLAC, Vorbis or WAV file.
+    /// Opens an MP3, AAC, ALAC, FLAC, Vorbis or WAV file. The sound begins where a player lets it begin, except in AAC
+    /// files without a container (`.aac`), which do not say how much silence the encoder has added.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
         let stream = MediaSourceStream::new(Box::new(std::fs::File::open(path)?), Default::default());
@@ -40,7 +51,7 @@ impl FileAudio {
         if let Some(extension) = path.extension().and_then(|extension| extension.to_str()) {
             hint.with_extension(extension);
         }
-        let format = symphonia::default::get_probe()
+        let mut format = symphonia::default::get_probe()
             .probe(&hint, stream, Default::default(), Default::default())
             .map_err(Error::decode)?;
         let track = format.default_track(TrackType::Audio).ok_or(Error::NoAudio)?;
@@ -48,8 +59,31 @@ impl FileAudio {
         let decoder = symphonia::default::get_codecs()
             .make_audio_decoder(parameters, &AudioDecoderOptions::default())
             .map_err(Error::decode)?;
-        let track = track.id;
-        Ok(Self { format, decoder, track, interleaved: Vec::new(), rate: None, finished: false })
+        let (track, scale) = (track.id, track.time_base);
+        // A damaged header is no reason to refuse a file that can be decoded.
+        let (silence, mut skip) = std::fs::File::open(path)
+            .and_then(|mut file| mp4::start(&mut file, track))
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if skip == 0.0
+            && let (Some(delay), Some(scale)) = (apple_delay(&mut *format), scale)
+        {
+            skip = f64::from(delay) * f64::from(scale.numer.get()) / f64::from(scale.denom.get());
+        }
+        let samples = |seconds: f64| (seconds * SAMPLE_RATE as f64).round() as usize;
+        let (silence, skip) = (samples(silence), samples(skip));
+        Ok(Self {
+            format,
+            decoder,
+            track,
+            interleaved: Vec::new(),
+            length: 0,
+            rate: None,
+            finished: false,
+            silence,
+            skip,
+        })
     }
 
     fn read(&mut self) -> Result<Option<Vec<f32>>, Error> {
@@ -63,22 +97,28 @@ impl FileAudio {
             if packet.track_id != self.track {
                 continue;
             }
-            let decoded = match self.decoder.decode(&packet) {
-                Ok(decoded) => decoded,
-                Err(DecodeError::DecodeError(_)) => continue, // a damaged packet
+            let mono = match self.decoder.decode(&packet) {
+                Ok(decoded) => {
+                    let rate = decoded.spec().rate() as usize;
+                    let channels = decoded.num_planes().max(1);
+                    decoded.copy_to_vec_interleaved(&mut self.interleaved);
+                    if self.rate.as_ref().is_none_or(|(current, _)| *current != rate) {
+                        if !RATES.contains(&rate) {
+                            return Err(Error::Decode(format!("a sample rate of {rate} Hz").into()));
+                        }
+                        self.rate = Some((rate, Rate::new(rate)?));
+                    }
+                    self.length = self.interleaved.len() / channels;
+                    self.interleaved
+                        .chunks_exact(channels)
+                        .map(|frame| frame.iter().sum::<f32>() / channels as f32)
+                        .collect()
+                }
+                // Silence in place of a damaged packet keeps the times after it.
+                Err(DecodeError::DecodeError(_)) if self.rate.is_some() => vec![0.0; self.length],
+                Err(DecodeError::DecodeError(_)) => continue,
                 Err(error) => return Err(Error::decode(error)),
             };
-            let rate = decoded.spec().rate() as usize;
-            let channels = decoded.num_planes().max(1);
-            decoded.copy_to_vec_interleaved(&mut self.interleaved);
-            let mono: Vec<f32> = self
-                .interleaved
-                .chunks_exact(channels)
-                .map(|frame| frame.iter().sum::<f32>() / channels as f32)
-                .collect();
-            if self.rate.as_ref().is_none_or(|(current, _)| *current != rate) {
-                self.rate = Some((rate, Rate::new(rate)?));
-            }
             let converted = self.rate.as_mut().expect("set above").1.convert(&mono, false)?;
             if !converted.is_empty() {
                 return Ok(Some(converted));
@@ -98,8 +138,33 @@ impl Iterator for FileAudio {
     type Item = Result<Vec<f32>, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.read().transpose()
+        if self.silence > 0 {
+            let silence = self.silence.min(SAMPLE_RATE);
+            self.silence -= silence;
+            return Some(Ok(vec![0.0; silence]));
+        }
+        loop {
+            let mut block = match self.read().transpose()? {
+                Ok(block) => block,
+                Err(error) => return Some(Err(error)),
+            };
+            let skipped = self.skip.min(block.len());
+            self.skip -= skipped;
+            block.drain(..skipped);
+            if skipped == 0 || !block.is_empty() {
+                return Some(Ok(block));
+            }
+        }
     }
+}
+
+/// Samples that Apple's encoder says it has added, in a tag such as " 00000000 00000840 000001CA ...".
+fn apple_delay(format: &mut dyn FormatReader) -> Option<u32> {
+    let mut metadata = format.metadata();
+    let tags = &metadata.skip_to_latest()?.media.tags;
+    let tag = tags.iter().find(|tag| tag.raw.key == "com.apple.iTunes:iTunSMPB")?;
+    let RawValue::String(value) = &tag.raw.value else { return None };
+    u32::from_str_radix(value.split_whitespace().nth(1)?, 16).ok()
 }
 
 /// Changes the sample rate of a stream and keeps its times.

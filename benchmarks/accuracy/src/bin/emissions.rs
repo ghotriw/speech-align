@@ -17,7 +17,9 @@ fn main() {
     std::thread::scope(|scope| {
         for _ in 0..jobs {
             scope.spawn(|| {
-                let mut model = Model::load(model, &ModelOptions { threads: 1, ..Default::default() }).expect("model");
+                let mut options = ModelOptions::default();
+                options.threads = 1;
+                let mut model = Model::load(model, &options).expect("model");
                 loop {
                     let Some(folder) = queue.lock().unwrap().next().map(Path::new) else { break };
                     let (sound, _) = accuracy::read(folder, f32::MAX, false);
