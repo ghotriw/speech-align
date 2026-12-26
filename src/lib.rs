@@ -18,6 +18,26 @@
 //!
 //! Listening takes nearly all of the time. To align other texts with the same recording keep what the model heard:
 //! [`Model::emissions`] gives it, and [`align`] uses it.
+//!
+//! # The model
+//!
+//! The crate runs `stt_en_conformer_ctc_small` by NVIDIA (CC-BY-4.0) and does not contain it. There is an
+//! [ONNX file](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-ctc-en-conformer-small) of 44 MiB, `model.int8.onnx`,
+//! for Android and any CPU, and a [Core ML model](https://github.com/ghotriw/speech-align/releases/tag/models-1) of
+//! 26 MiB for iOS 18, macOS 15 and later. Core ML needs it compiled, as a folder `.mlmodelc`: Xcode does it, or
+//! `xcrun coremlcompiler compile`.
+//!
+//! # Features
+//!
+//! - `onnx` (default): ONNX Runtime, downloaded when the crate is built.
+//! - `core-ml` (default): Core ML. It does nothing on other systems than Apple's.
+//! - `onnx-dynamic`: `onnx` with an ONNX Runtime that the app brings along, at the path in `ORT_DYLIB_PATH`. Only an app
+//!   should turn it on: it changes how every crate in the app loads ONNX Runtime.
+//!
+//! # Sound
+//!
+//! [`FileAudio`] reads MP3, AAC, ALAC, FLAC, Vorbis and WAV files. Sound from elsewhere goes to [`Model::emissions`] as
+//! blocks of 16 kHz mono samples.
 
 #![warn(missing_docs, missing_debug_implementations)]
 

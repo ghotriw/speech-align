@@ -59,6 +59,12 @@ jobs:
           xcrun coremlcompiler compile conformer.mlpackage models
           MODEL=models/conformer.mlmodelc cargo test --locked --test recording -- --ignored
 
+      - name: Build the package as crates.io would get it
+        run: |
+          cargo package --locked 2>&1 | tee package.log
+          ! grep '^warning' package.log
+        shell: bash
+
       - name: Build the documentation
         run: cargo doc --locked --no-deps
         env:

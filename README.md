@@ -93,6 +93,9 @@ speech-align = { git = "https://github.com/ghotriw/speech-align" }
 | `core-ml` (default) | Core ML. It does nothing on other systems than Apple's |
 | `onnx-dynamic` | `onnx`, with an ONNX Runtime that your app brings along: `ORT_DYLIB_PATH` says where it is |
 
+Only an app should turn on `onnx-dynamic`, not a library: Cargo joins the features of all dependencies, so it changes how
+every crate in the app loads ONNX Runtime.
+
 An app for iPhone that uses only Core ML does without ONNX Runtime:
 `default-features = false, features = ["core-ml"]`.
 

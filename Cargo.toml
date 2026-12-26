@@ -9,7 +9,7 @@ rust-version = "1.92"
 repository = "https://github.com/ghotriw/speech-align"
 keywords = ["forced-alignment", "speech", "audio", "ctc", "timestamps"]
 categories = ["multimedia::audio"]
-include = ["/src", "/examples/*.rs", "/examples/recording.*", "/tests", "/README.md", "/LICENSE", "/LICENSES", "/THIRD_PARTY_NOTICES.md"]
+include = ["/src", "/examples/*.rs", "/examples/recording.*", "/tests", "/README.md", "/CHANGELOG.md", "/LICENSE", "/LICENSES", "/THIRD_PARTY_NOTICES.md"]
 
 [workspace]
 members = ["benchmarks/accuracy", "benchmarks/phones/core"]
