@@ -8,7 +8,7 @@ import SwiftUI
 ///
 ///     devicectl device process launch --console ... io.github.ghotriw.AlignBench short conformer 5 1 4   (or wav2vec2)
 ///     devicectl device process launch --console ... io.github.ghotriw.AlignBench short cycles
-///     devicectl device process launch --console ... io.github.ghotriw.AlignBench short coreml
+///     devicectl device process launch --console ... io.github.ghotriw.AlignBench short coreml     (or coreml-conformer)
 ///     devicectl device process launch --console ... io.github.ghotriw.AlignBench short coreml-plan ne
 ///     devicectl device process launch --console ... io.github.ghotriw.AlignBench chapter swift
 ///     devicectl device process launch --console ... io.github.ghotriw.AlignBench chapter swift-apple
@@ -95,8 +95,9 @@ private func measure(_ arguments: [String]) async -> String {
     let before = footprint().now
     let heat = Heat()
     var report: String
-    if arguments[1] == "coreml" {
-        report = rust(fixtures.appending(path: "wav2vec2.mlmodelc"), audio, text, output, 5, 1, 0)
+    if ["coreml", "coreml-conformer"].contains(arguments[1]) {
+        let model = arguments[1] == "coreml" ? "wav2vec2.mlmodelc" : "conformer.mlmodelc"
+        report = rust(fixtures.appending(path: model), audio, text, output, 5, 1, 0)
     } else if arguments[1] == "coreml-plan", arguments.count == 3 {
         report = await plan(fixtures.appending(path: "wav2vec2.mlmodelc"), units: arguments[2])
     } else if arguments[1] == "cycles" {

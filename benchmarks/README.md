@@ -57,10 +57,15 @@ hiss at -30 dB, 57 ms at -20 dB, 32 ms with music at -20 dB, 53 ms at -10 dB.
 
 | | Time | Speed | Peak memory |
 |---|---:|---:|---:|
+| iPhone 14 Pro, Conformer, Core ML | **10.3 s** | **324x** | 103 MiB |
 | iPhone 14 Pro, wav2vec2, Core ML | 27.7 s | 121x | 87 MiB |
 | iPhone 14 Pro, Conformer, ONNX, 4 threads | 33.7 s | 99x | 219 MiB |
 | iPhone 14 Pro, Swift with `AppleRecognizer` | 72.9 s | 46x | 72 MiB |
 | Redmi 10C, Conformer, ONNX, 4 threads | 229.6 s | 14.6x | 202 MiB |
+
+The Conformer needs 6.7 s for the model on the Neural Engine, 3.1 s to decode the MP3 and 0.5 s to align. Its first load on
+a phone takes 4 s, later ones 0.1 s. Core ML and ONNX Runtime give it the same times in the chapter: no start differs by
+over 0.2 s, 0.13 % of the ends do.
 
 The Redmi did not slow down. Both phones give the Conformer's times alike: 0.02 % of the words differ by over 0.2 s. The
 memory the system uses for the Neural Engine may not be counted.
@@ -70,7 +75,10 @@ memory the system uses for the Neural Engine may not be counted.
 - **Quiet speech.** The Conformer did not hear a quiet speaker for seconds on end, so every piece of sound is brought to
   one loudness. Of the 871 words of that recording 11 are still taken as not said, 39 before.
 - **Silence.** With half precision wav2vec2 hears words in digital silence, so such pieces do not reach the model.
-- Core ML may not use the CPU alone, where half precision gives NaN; anything not a number is an error.
+- **Conformer, Core ML or ONNX.** On the 18 recordings above both have 0.35 % of the starts over 0.2 s off and 1.9 % of the
+  ends. Core ML takes 45 words as not said, INT8 13: nearly all are "yknow" and "hafta", as the corpus spells them. ONNX
+  in full precision takes 48. Recordings of 0.5 to 6 s, shorter than the input of the model, come out the same too.
+- wav2vec2 on Core ML may not use the CPU alone, where half precision gives NaN; anything not a number is an error.
 - Probabilities are kept as a byte each: an hour takes 6 MB with wav2vec2 and 92 MB with the Conformer.
 
 ## Earlier measurements

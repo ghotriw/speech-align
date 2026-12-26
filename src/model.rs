@@ -11,7 +11,7 @@ use ort::{
 
 #[cfg(all(target_vendor = "apple", feature = "core-ml"))]
 use crate::core_ml::CoreMl;
-#[cfg(feature = "onnx")]
+#[cfg(any(feature = "onnx", all(target_vendor = "apple", feature = "core-ml")))]
 use crate::features::{BANDS, Mel};
 use crate::loudness;
 use crate::vocabulary::{CONFORMER, Vocabulary, WAV2VEC2};
@@ -21,9 +21,9 @@ use crate::{Error, SAMPLE_RATE};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Kind {
-    /// wav2vec2-base-960h: hears letters. Seldom off by 0.1 s; for Apple devices.
+    /// wav2vec2-base-960h: hears letters. Seldom off by 0.1 s, but large.
     Wav2Vec2,
-    /// stt_en_conformer_ctc_small: hears parts of words. Small and quick; for Android.
+    /// stt_en_conformer_ctc_small: hears parts of words. Small and quick, and seldom far off.
     Conformer,
 }
 
@@ -240,6 +240,10 @@ impl Emissions {
     }
 }
 
+/// Seconds a Core ML model hears on each side of what is kept.
+#[cfg(all(target_vendor = "apple", feature = "core-ml"))]
+const CORE_ML_CONTEXT: f32 = 1.0;
+
 /// Sound that changes less than this has nothing in it; a step of a 16-bit file is 3e-5.
 const SILENCE: f32 = 1e-5;
 
@@ -247,7 +251,7 @@ enum Backend {
     #[cfg(feature = "onnx")]
     Onnx { session: Session, mel: Mel },
     #[cfg(all(target_vendor = "apple", feature = "core-ml"))]
-    CoreMl(CoreMl),
+    CoreMl { model: CoreMl, mel: Mel },
     /// A build with neither has only this one, which cannot be made.
     #[allow(dead_code)]
     None(std::convert::Infallible),
@@ -274,12 +278,12 @@ impl Model {
         let path = path.as_ref();
         if path.extension().is_some_and(|extension| extension == "mlmodelc") {
             #[cfg(all(target_vendor = "apple", feature = "core-ml"))]
-            return Ok(Self::new(
-                Kind::Wav2Vec2,
-                Backend::CoreMl(CoreMl::load(path, options.core_ml_units)?),
-                5.0,
-                1.0,
-            ));
+            {
+                let model = CoreMl::load(path, options.core_ml_units)?;
+                let window = model.samples() as f32 / SAMPLE_RATE as f32 - 2.0 * CORE_ML_CONTEXT;
+                let (kind, backend) = (model.kind(), Backend::CoreMl { model, mel: Mel::new() });
+                return Ok(Self::new(kind, backend, window, CORE_ML_CONTEXT));
+            }
         } else {
             #[cfg(feature = "onnx")]
             return Self::load_onnx(path, options);
@@ -359,7 +363,15 @@ impl Model {
         match &mut self.backend {
             Backend::None(never) => match *never {},
             #[cfg(all(target_vendor = "apple", feature = "core-ml"))]
-            Backend::CoreMl(model) => add(&model.run(&evened(piece, model.samples()), symbols)?),
+            Backend::CoreMl { model, mel } => add(&match self.kind {
+                Kind::Wav2Vec2 => model.run(&evened(piece, model.samples()), model.samples(), symbols)?,
+                Kind::Conformer => {
+                    let mut input = piece.to_vec();
+                    input.resize(input.len().max(3200), 0.0);
+                    let features = mel.features(&input);
+                    model.run(&features, features.len() / BANDS, symbols)?
+                }
+            }),
             #[cfg(feature = "onnx")]
             Backend::Onnx { session, mel } => {
                 let outputs = match self.kind {

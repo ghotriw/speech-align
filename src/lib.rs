@@ -26,7 +26,7 @@ mod audio;
 mod core_ml;
 mod ctc;
 mod error;
-#[cfg(feature = "onnx")]
+#[cfg(any(feature = "onnx", all(target_vendor = "apple", feature = "core-ml")))]
 mod features;
 mod loudness;
 mod model;

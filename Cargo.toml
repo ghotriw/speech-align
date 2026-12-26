@@ -22,7 +22,7 @@ onnx = ["dep:ort", "dep:realfft"]
 # The same, with an ONNX Runtime that the app brings along: ORT_DYLIB_PATH says where it is.
 onnx-dynamic = ["onnx", "ort/load-dynamic"]
 # Runs Core ML models. It does nothing on other systems than Apple's.
-core-ml = ["dep:block2", "dep:objc2", "dep:objc2-core-ml", "dep:objc2-foundation"]
+core-ml = ["dep:block2", "dep:objc2", "dep:objc2-core-ml", "dep:objc2-foundation", "dep:realfft"]
 
 [dependencies]
 # Exactly this one: another release candidate may change its interface.

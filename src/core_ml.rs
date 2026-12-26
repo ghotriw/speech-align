@@ -15,14 +15,16 @@ use objc2_core_ml::{
 };
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber, NSString, NSURL};
 
-use crate::{CoreMlUnits, Error};
+use crate::features::{BANDS, STEP};
+use crate::{CoreMlUnits, Error, Kind};
 
-/// The input of `tools/export_coreml.py`.
-const SAMPLES: usize = 112_000;
-
+/// A model with an input of a fixed size: 1 x samples for wav2vec2, 1 x bands x columns of a spectrum for the Conformer.
 pub(crate) struct CoreMl {
     model: Retained<MLModel>,
     input: Retained<MLMultiArray>,
+    kind: Kind,
+    /// Values in a row of the input: samples or columns.
+    columns: usize,
 }
 
 // SAFETY: a prediction may run on any thread, and `run` takes the model for itself.
@@ -41,31 +43,45 @@ impl CoreMl {
             CoreMlUnits::Gpu => MLComputeUnits::CPUAndGPU,
             CoreMlUnits::All => MLComputeUnits::All,
         };
-        let shape = NSArray::from_retained_slice(&[NSNumber::new_usize(1), NSNumber::new_usize(SAMPLES)]);
         // SAFETY: the objects are made here and used as Core ML documents.
         unsafe {
             let configuration = MLModelConfiguration::new();
             configuration.setComputeUnits(units);
             let model = MLModel::modelWithContentsOfURL_configuration_error(&url, &configuration).map_err(failure)?;
+            let description = model.modelDescription().inputDescriptionsByName().objectForKey(&NSString::from_str("x"));
+            let shape = description
+                .and_then(|input| input.multiArrayConstraint())
+                .ok_or_else(|| Error::core_ml("the model has no input x"))?
+                .shape();
+            let (kind, columns) = match *sizes(&shape) {
+                [1, samples] if samples > 1 => (Kind::Wav2Vec2, samples),
+                [1, BANDS, columns] if columns > 1 => (Kind::Conformer, columns),
+                ref other => return Err(Error::core_ml(format!("the input has the shape {other:?}"))),
+            };
             let input = MLMultiArray::initWithShape_dataType_error(
                 MLMultiArray::alloc(),
                 &shape,
                 MLMultiArrayDataType::Float32,
             )
             .map_err(failure)?;
-            Ok(Self { model, input })
+            Ok(Self { model, input, kind, columns })
         }
     }
 
-    pub fn samples(&self) -> usize {
-        SAMPLES
+    pub fn kind(&self) -> Kind {
+        self.kind
     }
 
-    /// The scores of every frame, `expected` each, for `samples()` samples.
-    pub fn run(&mut self, sound: &[f32], expected: usize) -> Result<Vec<f32>, Error> {
-        assert_eq!(sound.len(), SAMPLES);
+    /// Samples the input has room for.
+    pub fn samples(&self) -> usize {
+        if self.kind == Kind::Conformer { self.columns * STEP } else { self.columns }
+    }
+
+    /// The scores of every frame, `expected` each. Rows shorter than those of the model are filled up with zeros.
+    pub fn run(&mut self, rows: &[f32], columns: usize, expected: usize) -> Result<Vec<f32>, Error> {
+        assert!((1..=self.columns).contains(&columns), "{columns} of {}", self.columns);
         autoreleasepool(|_| {
-            write(&self.input, sound)?;
+            write(&self.input, rows, columns, self.columns)?;
             // SAFETY: these calls have no conditions beyond the types of their arguments.
             let scores = unsafe {
                 let value = MLFeatureValue::featureValueWithMultiArray(&self.input);
@@ -85,32 +101,39 @@ impl CoreMl {
     }
 }
 
-/// Puts the samples into an array of one row.
-fn write(array: &MLMultiArray, sound: &[f32]) -> Result<(), Error> {
+fn sizes(array: &NSArray<NSNumber>) -> Vec<usize> {
+    array.iter().map(|number| number.as_usize()).collect()
+}
+
+/// Puts rows of `columns` values into an array whose rows have room for `room`, and zeros after them.
+fn write(array: &MLMultiArray, rows: &[f32], columns: usize, room: usize) -> Result<(), Error> {
     let done = Cell::new(false);
     let handler = StackBlock::new(|bytes: NonNull<c_void>, size: isize, strides: NonNull<NSArray<NSNumber>>| {
         // SAFETY: Core ML keeps the strides while this runs.
-        let stride = unsafe { strides.as_ref() }.lastObject().map_or(1, |stride| stride.as_usize());
-        if ((sound.len() - 1) * stride + 1) * size_of::<f32>() > size as usize {
+        let strides = sizes(unsafe { strides.as_ref() });
+        let [.., next_row, next] = *strides else { return };
+        let last = (rows.len() / columns - 1) * next_row + (room - 1) * next;
+        if (last + 1) * size_of::<f32>() > size as usize {
             return;
         }
         let bytes = bytes.cast::<f32>().as_ptr();
-        for (index, sample) in sound.iter().enumerate() {
-            // SAFETY: the array is Float32, belongs to us, and the last sample is inside `size`.
-            unsafe { *bytes.add(index * stride) = *sample };
+        for (index, row) in rows.chunks(columns).enumerate() {
+            for (column, value) in row.iter().copied().chain(std::iter::repeat(0.0)).take(room).enumerate() {
+                // SAFETY: the array is Float32, belongs to us, and the last value is inside `size`.
+                unsafe { *bytes.add(index * next_row + column * next) = value };
+            }
         }
         done.set(true);
     });
     // SAFETY: the handler keeps to the size it is given.
     unsafe { array.getMutableBytesWithHandler(&handler) };
-    if done.get() { Ok(()) } else { Err(Error::core_ml("the input is smaller than the sound")) }
+    if done.get() { Ok(()) } else { Err(Error::core_ml("the input is smaller than its shape")) }
 }
 
 /// The values of an array of 1 x frames x `expected`, frame by frame.
 fn read(array: &MLMultiArray, expected: usize) -> Result<Vec<f32>, Error> {
-    let sizes = |array: Retained<NSArray<NSNumber>>| -> Vec<usize> { array.iter().map(|n| n.as_usize()).collect() };
     // SAFETY: these only read properties.
-    let (shape, strides, kind) = unsafe { (sizes(array.shape()), sizes(array.strides()), array.dataType()) };
+    let (shape, strides, kind) = unsafe { (sizes(&array.shape()), sizes(&array.strides()), array.dataType()) };
     let (&[1, frames, symbols], &[_, frame, symbol]) = (shape.as_slice(), strides.as_slice()) else {
         return Err(Error::core_ml(format!("the output has the shape {shape:?}")));
     };

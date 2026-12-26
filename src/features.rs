@@ -9,7 +9,7 @@ use crate::SAMPLE_RATE;
 
 pub(crate) const BANDS: usize = 80;
 /// Samples from one column of the spectrum to the next.
-const STEP: usize = 160;
+pub(crate) const STEP: usize = 160;
 const SIZE: usize = 512;
 const HEARD: usize = 400;
 /// The model does not hear quiet speech, so every piece of sound is made as loud as this.
