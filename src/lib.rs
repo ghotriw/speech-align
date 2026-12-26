@@ -1,0 +1,214 @@
+//! Finds when each word of a known English text is spoken in a recording.
+//!
+//! The recording is read once, piece by piece. A CTC model gives the probability of every letter, or part of a word, 25
+//! or 50 times a second, and Viterbi finds the most probable way to say the text in them.
+//!
+//! ```no_run
+//! use speech_align::{AlignOptions, Model, ModelOptions, Status, align_file};
+//!
+//! # fn main() -> Result<(), speech_align::Error> {
+//! let mut model = Model::load("conformer-ctc-small-int8.onnx", &ModelOptions::default())?;
+//! let words = align_file(&mut model, "chapter.mp3", "It was a bright cold day.", &AlignOptions::default())?;
+//! for word in words.iter().filter(|word| word.status != Status::NotSpoken) {
+//!     println!("{:.2} {:.2} {}", word.start, word.end, word.text);
+//! }
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! Listening takes nearly all of the time. To align other texts with the same recording keep what the model heard:
+//! [`Model::emissions`] gives it, and [`align`] uses it.
+
+#![warn(missing_docs, missing_debug_implementations)]
+
+mod audio;
+#[cfg(all(target_vendor = "apple", feature = "core-ml"))]
+mod core_ml;
+mod ctc;
+mod error;
+#[cfg(feature = "onnx")]
+mod features;
+mod model;
+mod text;
+mod vocabulary;
+
+use std::path::Path;
+
+pub use audio::{FileAudio, SAMPLE_RATE};
+pub use ctc::AlignOptions;
+use ctc::Found;
+pub use error::Error;
+pub use model::{CoreMlUnits, Emissions, Kind, Model, ModelOptions};
+
+/// A word of the text and when it is said, in seconds from the start of the recording.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlignedWord {
+    /// The word as it is in the text, without the punctuation around it.
+    pub text: String,
+    /// Byte range in the text.
+    pub range: std::ops::Range<usize>,
+    /// When it begins.
+    pub start: f32,
+    /// When it ends. The same as the start for a word that is not spoken: it stands where the text goes on.
+    pub end: f32,
+    /// How well the sound fits the letters, from 0 to 1. Zero for a word that is not aligned.
+    pub score: f32,
+    /// How the time was found.
+    pub status: Status,
+}
+
+/// How the time of a word was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// It was found in the sound.
+    Aligned,
+    /// It has no letters the model knows, so its time is a guess between its neighbours.
+    Estimated,
+    /// The recording does not say it.
+    NotSpoken,
+}
+
+/// Silence after a word, in seconds, that makes it the last before a pause.
+const PAUSE: f32 = 0.4;
+/// Words closer than this are said without a break.
+const NO_BREAK: f32 = 0.15;
+
+/// Aligns the text with an audio file.
+pub fn align_file(
+    model: &mut Model,
+    audio: impl AsRef<Path>,
+    text: &str,
+    options: &AlignOptions,
+) -> Result<Vec<AlignedWord>, Error> {
+    let emissions = model.emissions(FileAudio::open(audio)?)?;
+    align(&emissions, text, options)
+}
+
+/// Aligns the text with what the model heard.
+pub fn align(emissions: &Emissions, text: &str, options: &AlignOptions) -> Result<Vec<AlignedWord>, Error> {
+    let words = text::words(text);
+    let mut found = ctc::align(emissions, &words, options)?;
+    let end = emissions.frames() as f32 * emissions.kind().frame_seconds();
+    correct(&mut found, end, emissions.kind());
+    let letters: Vec<usize> = words.iter().map(|word| text[word.range.clone()].chars().count()).collect();
+    let times = place(&found, &letters, end);
+    let word = |(word, (start, end, score, status)): (text::Word, _)| AlignedWord {
+        text: text[word.range.clone()].to_string(),
+        range: word.range,
+        start,
+        end,
+        score,
+        status,
+    };
+    Ok(words.into_iter().zip(times).map(word).collect())
+}
+
+/// Moves the times to where people hear the words begin and end.
+fn correct(words: &mut [Found], recording_end: f32, kind: Kind) {
+    let profile = kind.profile();
+    let mut next = recording_end;
+    for word in words.iter_mut().rev() {
+        let Found::Said { start, end, last, .. } = word else { continue };
+        *start = (*start - profile.start_late).max(0.0);
+        let early = |(always, a_letter): (f32, f32)| *end + always + a_letter * *last as f32;
+        let usual = early(profile.end_early);
+        let moved = if next - usual > PAUSE { early(profile.end_early_before_pause) } else { usual };
+        *end = if next - moved < NO_BREAK { next } else { moved }.max(*start);
+        next = *start;
+    }
+}
+
+/// Start, end, score and status of every word. Unreadable words share the time between the words around them by their
+/// length; among words that are not spoken they are not spoken either.
+fn place(words: &[Found], letters: &[usize], recording_end: f32) -> Vec<(f32, f32, f32, Status)> {
+    let mut result = Vec::with_capacity(words.len());
+    let mut time = 0.0;
+    while result.len() < words.len() {
+        let first = result.len();
+        if let Found::Said { start, end, score, .. } = words[first] {
+            result.push((start, end, score, Status::Aligned));
+            time = end;
+            continue;
+        }
+        let rest = &words[first..];
+        let said = rest.iter().position(|word| matches!(word, Found::Said { .. }));
+        let gap = &rest[..said.unwrap_or(rest.len())];
+        let next = said.map_or(recording_end, |said| match rest[said] {
+            Found::Said { start, .. } => start,
+            _ => unreachable!("found above"),
+        });
+        // Unreadable words touch a said word, or nothing in the gap can tell whether they are said.
+        let before = gap.iter().position(|word| *word == Found::NotSaid).unwrap_or(gap.len());
+        let after = gap.iter().rposition(|word| *word == Found::NotSaid).map_or(0, |last| last + 1);
+        let estimated =
+            |index: usize| index < before && first > 0 || index >= after && said.is_some() || before == gap.len();
+        let total: usize = (0..gap.len()).filter(|&index| estimated(index)).map(|index| letters[first + index]).sum();
+        let share = (next - time).max(0.0) / total.max(1) as f32;
+        for index in 0..gap.len() {
+            if estimated(index) {
+                let end = (time + share * letters[first + index] as f32).min(next);
+                result.push((time, end, 0.0, Status::Estimated));
+                time = end;
+            } else {
+                result.push((time, time, 0.0, Status::NotSpoken));
+            }
+        }
+    }
+    result
+}
+
+/// Compiles the example of the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(start: f32, end: f32) -> Found {
+        Found::Said { start, end, score: 1.0, last: 1 }
+    }
+
+    #[test]
+    fn corrected_words_do_not_overlap() {
+        let mut words = [said(0.02, 0.2), said(0.2, 0.4), Found::NotSaid, said(1.0, 1.2)];
+        correct(&mut words, 1.25, Kind::Wav2Vec2);
+        let round = |time: f32| (time * 1000.0).round();
+        let times: Vec<_> = place(&words, &[1; 4], 1.25).iter().map(|word| (round(word.0), round(word.1))).collect();
+        assert_eq!(times, [(0.0, 152.0), (152.0, 490.0), (490.0, 490.0), (952.0, 1250.0)]);
+    }
+
+    #[test]
+    fn unreadable_words_share_the_gap() {
+        use Found::{NotSaid, Unreadable};
+        let times = |words: &[Found], letters: &[usize]| -> Vec<(f32, f32, Status)> {
+            place(words, letters, 10.0).into_iter().map(|(start, end, _, status)| (start, end, status)).collect()
+        };
+        let words = [said(0.0, 1.0), Unreadable, Unreadable, said(4.0, 5.0), Unreadable];
+        assert_eq!(
+            times(&words, &[1, 2, 4, 1, 3])[1..3],
+            [(1.0, 2.0, Status::Estimated), (2.0, 4.0, Status::Estimated)]
+        );
+        assert_eq!(times(&words, &[1, 2, 4, 1, 3])[4], (5.0, 10.0, Status::Estimated));
+        // One next to a said word may be said; one inside an unsaid passage is not.
+        let words = [Unreadable, NotSaid, said(1.0, 2.0), Unreadable, NotSaid, Unreadable, NotSaid, said(4.0, 5.0)];
+        let expected = [
+            (0.0, 0.0, Status::NotSpoken),
+            (0.0, 0.0, Status::NotSpoken),
+            (1.0, 2.0, Status::Aligned),
+            (2.0, 4.0, Status::Estimated),
+            (4.0, 4.0, Status::NotSpoken),
+            (4.0, 4.0, Status::NotSpoken),
+            (4.0, 4.0, Status::NotSpoken),
+            (4.0, 5.0, Status::Aligned),
+        ];
+        assert_eq!(times(&words, &[1; 8]), expected);
+    }
+
+    #[test]
+    fn an_empty_recording_is_an_error() {
+        let emissions = Emissions::from_bytes(Kind::Wav2Vec2, Vec::new()).unwrap();
+        assert!(matches!(align(&emissions, "Some text", &AlignOptions::default()), Err(Error::TooShort)));
+    }
+}

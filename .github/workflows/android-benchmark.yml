@@ -1,0 +1,26 @@
+name: Android benchmark
+
+# It downloads 600 MB of models from the release benchmark-models-1, so it runs only when the app changes.
+on:
+  push:
+    branches: [main]
+    paths: [benchmarks/android/**, .github/workflows/android-benchmark.yml]
+  pull_request:
+    paths: [benchmarks/android/**, .github/workflows/android-benchmark.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the app as its README says
+        run: JAVA_HOME=$JAVA_HOME_21_X64 benchmarks/android/build.sh

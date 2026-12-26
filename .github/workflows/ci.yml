@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the formatting
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --workspace
+
+      - name: Test every choice of features
+        run: |
+          for features in "" onnx onnx-dynamic core-ml; do
+            cargo clippy --locked --all-targets --no-default-features --features "$features" -- -D warnings
+            cargo test --locked --no-default-features --features "$features"
+          done
+
+      - name: Test with a real model
+        run: |
+          curl -fL --retry 3 --create-dirs -o models/conformer.onnx \
+            https://huggingface.co/csukuangfj/sherpa-onnx-nemo-ctc-en-conformer-small/resolve/808a1d9d688b060b008b4fb50817e0b1cb51e572/model.int8.onnx
+          echo "66cfde4ce0b6da9e1a4352e58f0c968f87da23070cf229c81ae0d520cddad2a2  models/conformer.onnx" | shasum -a 256 -c
+          MODEL=models/conformer.onnx cargo test --locked --test recording -- --ignored
+
+      - name: Build the documentation
+        run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  oldest-rust:
+    name: Oldest Rust
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check with the version of Cargo.toml
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$version" --profile minimal
+          cargo "+$version" check --locked
+
+  phones:
+    name: iOS and Android
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check for both
+        run: |
+          rustup target add aarch64-apple-ios aarch64-linux-android
+          cargo check --locked --target aarch64-apple-ios
+          cargo check --locked --target aarch64-apple-ios --no-default-features --features core-ml
+          cargo check --locked --target aarch64-linux-android

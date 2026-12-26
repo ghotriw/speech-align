@@ -1,0 +1,62 @@
+[package]
+name = "speech-align"
+version = "0.1.0"
+edition = "2024"
+description = "Word-level forced alignment: finds when each word of a known English text is spoken in a recording"
+# The word pieces of the Conformer, src/conformer_pieces.tsv, are CC-BY-4.0.
+license = "Apache-2.0 AND CC-BY-4.0"
+rust-version = "1.92"
+repository = "https://github.com/ghotriw/speech-align"
+keywords = ["forced-alignment", "speech", "audio", "ctc", "timestamps"]
+categories = ["multimedia::audio"]
+include = ["/src", "/examples/*.rs", "/examples/*.txt", "/tests", "/README.md", "/LICENSE", "/LICENSES", "/THIRD_PARTY_NOTICES.md"]
+
+[workspace]
+members = ["benchmarks/accuracy", "benchmarks/phones/core"]
+default-members = ["."]
+
+[features]
+default = ["onnx", "core-ml"]
+# Runs ONNX models with ONNX Runtime, which is downloaded when the crate is built.
+onnx = ["dep:ort", "dep:realfft"]
+# The same, with an ONNX Runtime that the app brings along: ORT_DYLIB_PATH says where it is.
+onnx-dynamic = ["onnx", "ort/load-dynamic"]
+# Runs Core ML models. It does nothing on other systems than Apple's.
+core-ml = ["dep:block2", "dep:objc2", "dep:objc2-core-ml", "dep:objc2-foundation"]
+
+[dependencies]
+# Exactly this one: another release candidate may change its interface.
+ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = [
+    "api-22",
+    "download-binaries",
+    "std",
+    "tls-native",
+] }
+realfft = { version = "3.5", optional = true }
+rubato = "5.1"
+symphonia = { version = "0.6", default-features = false, features = [
+    "aac",
+    "alac",
+    "flac",
+    "isomp4",
+    "mp3",
+    "ogg",
+    "opt-simd",
+    "pcm",
+    "vorbis",
+    "wav",
+] }
+thiserror = "2"
+unicode-normalization = "0.1"
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+block2 = { version = "0.6", optional = true }
+objc2 = { version = "0.6", optional = true }
+objc2-core-ml = { version = "0.3", optional = true }
+objc2-foundation = { version = "0.3", optional = true }
+
+[profile.release]
+debug = "line-tables-only"
+
+[package.metadata.docs.rs]
+default-target = "aarch64-apple-darwin"
