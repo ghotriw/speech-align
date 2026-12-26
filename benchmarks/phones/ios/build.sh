@@ -9,7 +9,7 @@ cp -c ../../../models/conformer-ctc-small-int8.onnx Fixtures/conformer.onnx
 rm -rf Fixtures/conformer.mlmodelc
 xcrun coremlcompiler compile ../../../models/conformer.mlpackage Fixtures >/dev/null
 cp -c ../fixtures/* Fixtures/
-IPHONEOS_DEPLOYMENT_TARGET=26.0 CARGO_PROFILE_RELEASE_STRIP=debuginfo cargo build --release --lib -p phone-bench \
+IPHONEOS_DEPLOYMENT_TARGET=18.0 CARGO_PROFILE_RELEASE_STRIP=debuginfo cargo build --release --lib -p phone-bench \
     --target aarch64-apple-ios --target-dir ../../../target
 # "none" instead of a device only builds.
 case $1 in none) destination=generic/platform=iOS ;; *) destination=id=$1 ;; esac

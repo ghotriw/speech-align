@@ -2,11 +2,7 @@ name: AlignBench
 options:
   bundleIdPrefix: io.github.ghotriw
   deploymentTarget:
-    iOS: "26.0"
-packages:
-  ForcedAlignment:
-    url: https://github.com/ghotriw/swift-forced-alignment
-    exactVersion: 0.1.0
+    iOS: "18.0"
 targets:
   AlignBench:
     type: application
@@ -17,12 +13,6 @@ targets:
         type: folder
         buildPhase: resources
     dependencies:
-      - package: ForcedAlignment
-        product: ForcedAlignment
-      - package: ForcedAlignment
-        product: ForcedAlignmentApple
-      - package: ForcedAlignment
-        product: ForcedAlignmentESpeak
       - sdk: CoreML.framework
     settings:
       base:
@@ -31,7 +21,6 @@ targets:
         SWIFT_VERSION: "6.0"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Compares forced alignment engines.
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridge.h
         LIBRARY_SEARCH_PATHS: $(SRCROOT)/../../../target/aarch64-apple-ios/release
         OTHER_LDFLAGS: -lphone_bench -lc++

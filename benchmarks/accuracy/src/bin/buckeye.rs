@@ -51,9 +51,12 @@ fn report(name: &str, errors: &mut [f32]) {
     let share = |far: f32, shift: f32| {
         100.0 * errors.iter().filter(|error| (*error - shift).abs() > far).count() as f32 / errors.len() as f32
     };
+    let mut sizes: Vec<f32> = errors.iter().map(|error| error.abs()).collect();
+    sizes.sort_unstable_by(f32::total_cmp);
     println!(
-        "  {name:16} {:5} words, usually {:+4.0} ms; further than 100 ms from that {:5.2} %; >200 ms {:5.2} %; >500 ms {:5.2} %",
+        "  {name:16} {:5} words, median error {:3.0} ms, usually {:+4.0} ms; further than 100 ms from that {:5.2} %; >200 ms {:5.2} %; >500 ms {:5.2} %",
         errors.len(),
+        sizes[sizes.len() / 2] * 1000.0,
         shift * 1000.0,
         share(0.1, shift),
         share(0.2, 0.0),

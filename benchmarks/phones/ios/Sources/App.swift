@@ -1,17 +1,12 @@
 import CoreML
-import ForcedAlignment
-import ForcedAlignmentApple
-import ForcedAlignmentESpeak
 import SwiftUI
 
-/// Runs one engine and ends, so that its peak of memory is its own:
+/// Aligns a recording once and ends, so that the peak of memory is that of one run:
 ///
 ///     devicectl device process launch --console ... io.github.ghotriw.AlignBench short onnx 5 1 4
 ///     devicectl device process launch --console ... io.github.ghotriw.AlignBench short cycles
 ///     devicectl device process launch --console ... io.github.ghotriw.AlignBench short coreml
 ///     devicectl device process launch --console ... io.github.ghotriw.AlignBench short coreml-plan ne
-///     devicectl device process launch --console ... io.github.ghotriw.AlignBench chapter swift
-///     devicectl device process launch --console ... io.github.ghotriw.AlignBench chapter swift-apple
 @main
 struct AlignBench: App {
     @State private var status = "Running…"
@@ -58,23 +53,6 @@ private final class Heat: @unchecked Sendable {
     }
 }
 
-/// When every step began.
-private final class Steps: @unchecked Sendable {
-    private let lock = NSLock()
-    private let start = ContinuousClock.now
-    private var names: [String] = []
-
-    func note(_ name: String) {
-        let time = (ContinuousClock.now - start) / .seconds(1)
-        lock.withLock {
-            guard !names.contains(where: { $0.hasPrefix("\"\(name) ") }) else { return }
-            names.append(String(format: "\"%@ %.1f s\"", name, time))
-        }
-    }
-
-    var report: String { lock.withLock { names.joined(separator: ", ") } }
-}
-
 /// Memory the system counts against the app, now and at most, in MiB.
 private func footprint() -> (now: Int, peak: Int) {
     var info = task_vm_info_data_t()
@@ -106,8 +84,6 @@ private func measure(_ arguments: [String]) async -> String {
     {
         report = rust(
             fixtures.appending(path: "conformer.onnx"), audio, text, output, window, context, threads)
-    } else if arguments[1].hasPrefix("swift") {
-        report = await swift(audio: audio, text: text, output: output, recognizer: arguments[1] == "swift-apple")
     } else {
         return "{\"error\": \"unknown arguments\"}"
     }
@@ -116,31 +92,6 @@ private func measure(_ arguments: [String]) async -> String {
     let memory = footprint()
     return "{\"run\": \"\(arguments.joined(separator: " "))\", \(report), \"before\": \(before), "
         + "\"peak\": \(memory.peak), \"after\": \(memory.now), \"heat\": [\(heat.report)]}"
-}
-
-private func swift(audio: URL, text: URL, output: URL, recognizer: Bool) async -> String {
-    do {
-        var aligner = ForcedAligner(reference: ESpeakSynthesizer())
-        if recognizer {
-            let apple = AppleRecognizer()
-            try await apple.installModel() // not measured
-            aligner.recognizer = apple
-        }
-        let text = try String(contentsOf: text, encoding: .utf8)
-        let steps = Steps()
-        let start = ContinuousClock.now
-        let result = try await aligner.align(audio: audio, text: text) { step in
-            steps.note(String("\(step)".prefix { $0 != "(" }))
-        }
-        let total = (ContinuousClock.now - start) / .seconds(1)
-        let lines = result.words.map { String(format: "%.2f\t%.2f\t%@", $0.start, $0.end, $0.text) }
-        try (lines.joined(separator: "\n") + "\n").write(to: output, atomically: true, encoding: .utf8)
-        let recognition = "\(result.recognition)".replacingOccurrences(of: "\"", with: "'")
-        return "\"words\": \(result.words.count), \"total\": \(String(format: "%.3f", total)), "
-            + "\"steps\": [\(steps.report)], \"recognition\": \"\(recognition)\""
-    } catch {
-        return "\"error\": \"\("\(error)".replacingOccurrences(of: "\"", with: "'"))\""
-    }
 }
 
 /// Aligns with a model that the Rust library runs. It chooses the size of the window of a Core ML model itself.

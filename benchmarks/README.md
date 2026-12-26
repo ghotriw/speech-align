@@ -9,34 +9,31 @@ corrections and costs were chosen on speakers 1 to 8 and checked on speakers 9 t
 | `accuracy` | `buckeye`: starts and ends of words. `mismatch`: text and recording that differ, from what `emissions` saved |
 | `phones` | Time and memory on an iPhone and on Android |
 | `android` | An app for others: what the NPU of a phone can do |
-| `swift` | swift-forced-alignment on the same recordings |
+
+## Accuracy
+
+18 whole recordings of the Buckeye Corpus, two of each of speakers 9 to 17, 25761 words, with ONNX Runtime. A pause is a
+silence of more than 0.4 s. The interviewer is cut out.
+
+| | Words | Median error | > 100 ms off | > 200 ms | > 500 ms |
+|---|---:|---:|---:|---:|---:|
+| Start | 25748 | 30 ms | 5.66 % | 0.36 % | 0.08 % |
+| End | 25748 | 28 ms | 6.38 % | 1.95 % | 0.17 % |
+| End before a pause | 1363 | 24 ms | 11.89 % | 5.50 % | 1.32 % |
+
+13 words, 0.05 %, are taken as not said. The errors over 100 ms are counted from the usual one, which is 3 to 13 ms.
 
 ```sh
-cargo run --release -p accuracy --bin buckeye -- models/conformer-ctc-small-int8.onnx CORPUS/s0901b CORPUS/s1001b
+cargo run --release -p accuracy --bin buckeye -- models/conformer-ctc-small-int8.onnx CORPUS/s0901b CORPUS/s0903a ...
 ```
 
-## Against swift-forced-alignment
+The recordings are s0901b s0903a s1001b s1003a s1101b s1103b s1201b s1203a s1301b s1303a s1401b s1403a s1501b s1502b
+s1601b s1603a s1701b s1703a.
 
-The same 18 whole recordings of the Buckeye Corpus, speakers 9 to 17, 25761 words. The Swift package runs with eSpeak-NG
-and `AppleRecognizer`, speech-align with ONNX Runtime. A word taken as not said counts as an error.
-
-| | Swift | speech-align |
-|---|---:|---:|
-| Start > 100 ms off | 17.79 % | **5.53 %** |
-| Start > 200 ms | 8.74 % | **0.41 %** |
-| Start > 500 ms | 1.78 % | **0.13 %** |
-| Start after a pause > 500 ms | 9.66 % | **0.62 %** |
-| End > 100 ms | 20.21 % | **5.87 %** |
-| End > 200 ms | 7.52 % | **1.59 %** |
-| End before a pause, median error | 71 ms | **25 ms** |
-| End before a pause > 200 ms | 20.40 % | **6.61 %** |
-
-Of the starts over 0.5 s off speech-align is right in 448 where Swift is wrong, and Swift in 22 where speech-align is.
-`swift/compare.py` repeats it.
-
-Core ML has the same errors as ONNX Runtime: 0.35 % of the starts over 0.2 s and 1.9 % of all ends. It takes 45 words as
-not said, INT8 with ONNX Runtime 13. Nearly all of them are "yknow" and "hafta", as the corpus spells them, and ONNX in
-full precision takes 48. Recordings of 0.5 to 6 s, shorter than the input of the Core ML model, come out the same too.
+Core ML has the same errors as ONNX Runtime: 0.35 % of the starts and 1.94 % of the ends are over 200 ms off. It takes 45
+words as not said, INT8 with ONNX Runtime 13. Nearly all of them are "yknow" and "hafta", as the corpus spells them, and
+ONNX in full precision takes 48. Recordings of 0.5 to 6 s, shorter than the input of the Core ML model, come out the same
+too.
 
 ## Chapter of 56 minutes on phones
 
@@ -44,7 +41,6 @@ full precision takes 48. Recordings of 0.5 to 6 s, shorter than the input of the
 |---|---:|---:|---:|
 | iPhone 14 Pro, Core ML | **10.3 s** | **324x** | 103 MiB |
 | iPhone 14 Pro, ONNX, 4 threads | 33.2 s | 101x | 219 MiB |
-| iPhone 14 Pro, Swift with `AppleRecognizer` | 72.9 s | 46x | 72 MiB |
 | Redmi 10C, ONNX, 4 threads | 229.6 s | 14.6x | 202 MiB |
 
 With Core ML the model takes 6.7 s on the Neural Engine, decoding the MP3 3.1 s and the alignment 0.5 s. The first load on
@@ -54,7 +50,7 @@ Neither phone slowed down. Core ML and ONNX Runtime agree: no start differs by o
 the two phones, but for 0.02 % of the words.
 
 ```sh
-TEAM=... benchmarks/phones/ios/build.sh DEVICE && benchmarks/phones/ios/run.sh DEVICE chapter coreml    # or: short, onnx 5 1 4, swift-apple
+TEAM=... benchmarks/phones/ios/build.sh DEVICE && benchmarks/phones/ios/run.sh DEVICE chapter coreml    # or: short, onnx 5 1 4
 benchmarks/phones/android.sh SERIAL chapter 5 1 4
 ```
 
@@ -100,10 +96,10 @@ place where the sound falls half way, in decibels, from the word to the pause. T
 
 | | Model alone | With loudness |
 |---|---:|---:|
-| End before a pause, median error | 78 ms | **25 ms** |
-| End before a pause > 100 ms | 39.09 % | **14.20 %** |
-| End before a pause > 200 ms | 10.94 % | **6.61 %** |
-| All ends > 100 ms | 11.01 % | **6.54 %** |
+| End before a pause, median error | 81 ms | **24 ms** |
+| End before a pause > 100 ms | 39.62 % | **11.89 %** |
+| End before a pause > 200 ms | 12.55 % | **5.50 %** |
+| All ends > 100 ms | 10.87 % | **6.38 %** |
 
 The numbers in it were chosen on 16 recordings of speakers 1 to 8. Most of what is left is breath after a word, which is
 loud too. When the pause is not 6 dB quieter than the word, as with music, the end of the model stays. Noise mixed into
@@ -120,11 +116,12 @@ the Conformer parts of words every 40 ms. The same recordings:
 | Core ML, ONNX INT8 | 180, 117 MiB | **26, 44 MiB** |
 | Chapter, iPhone 14 Pro, Core ML | 27.7 s | **10.3 s** |
 | Chapter, iPhone 14 Pro, ONNX | 301 s | **33 s** |
-| Start > 100 ms off | **3.96 %** | 5.53 % |
-| Start > 200 ms | 1.27 % | **0.41 %** |
-| Start > 500 ms | 0.49 % | **0.13 %** |
-| End > 200 ms | **1.12 %** | 1.59 % |
-| End before a pause > 200 ms | **2.77 %** | 6.61 % |
+| Start > 100 ms off | **3.83 %** | 5.66 % |
+| Start > 200 ms | 1.12 % | **0.36 %** |
+| Start > 500 ms | 0.34 % | **0.08 %** |
+| End > 200 ms | **1.10 %** | 1.95 % |
+| End before a pause > 200 ms | **2.42 %** | 5.50 % |
+| Words taken as not said | 0.15 % | **0.05 %** |
 | Single words that are not said, found | **41 %** | 21 % |
 
 QuartzNet 15x5 was as good as either, but [NGC's terms](https://developer.nvidia.com/legal/terms) allow use "for your use
@@ -165,4 +162,4 @@ The NPU needs `ADSP_LIBRARY_PATH` set to the app's library folder: what ONNX Run
 - Telling breath after a word from the word.
 - Finding single words that are not said.
 - Roman numerals are read as letters.
-- Swift and Kotlin bindings, progress and cancellation.
+- Swift and Kotlin bindings.

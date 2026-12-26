@@ -100,15 +100,14 @@ An app for iPhone that uses only Core ML does without ONNX Runtime:
 
 ## How good and how fast
 
-Conversational English with times made by hand, 25761 words of nine speakers, next to
-[swift-forced-alignment](https://github.com/ghotriw/swift-forced-alignment) with Apple's speech recognizer:
+Conversational English, 25761 words of nine speakers who were not used to tune anything, against times made by hand. Half
+of the words start within 0.03 s of them.
 
-| | Swift | speech-align |
-|---|---:|---:|
-| Start of a word more than 0.2 s off | 8.7 % | **0.4 %** |
-| Start more than 0.5 s off | 1.8 % | **0.1 %** |
-| End more than 0.2 s off | 7.5 % | **1.6 %** |
-| End before a pause more than 0.2 s off | 20 % | **7 %** |
+| Further off than | 0.1 s | 0.2 s | 0.5 s |
+|---|---:|---:|---:|
+| Start of a word | 5.7 % | 0.4 % | 0.1 % |
+| End of a word | 6.4 % | 2.0 % | 0.2 % |
+| End before a pause | 11.9 % | 5.5 % | 1.3 % |
 
 A chapter of 56 minutes:
 
