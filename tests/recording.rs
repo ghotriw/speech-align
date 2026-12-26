@@ -1,5 +1,5 @@
-//! From the audio file to the times, with a real model: MODEL=models/conformer-ctc-small-int8.onnx cargo test --release
-//! --test recording -- --ignored
+//! From the audio file to the times, with a real model:
+//! MODEL=models/conformer-ctc-small-en-int8.onnx cargo test --release --test recording -- --ignored
 
 use speech_align::{AlignOptions, AlignedWord, Error, Model, ModelOptions, Status, align, align_file};
 

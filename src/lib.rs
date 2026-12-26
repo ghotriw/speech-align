@@ -7,7 +7,7 @@
 //! use speech_align::{AlignOptions, Model, ModelOptions, Status, align_file};
 //!
 //! # fn main() -> Result<(), speech_align::Error> {
-//! let mut model = Model::load("conformer-ctc-small-int8.onnx", &ModelOptions::default())?;
+//! let mut model = Model::load("conformer-ctc-small-en-int8.onnx", &ModelOptions::default())?;
 //! let words = align_file(&mut model, "chapter.mp3", "It was a bright cold day.", &AlignOptions::default())?;
 //! for word in words.iter().filter(|word| word.status != Status::NotSpoken) {
 //!     println!("{:.2} {:.2} {}", word.start, word.end, word.text);
@@ -21,11 +21,10 @@
 //!
 //! # The model
 //!
-//! The crate runs `stt_en_conformer_ctc_small` by NVIDIA (CC-BY-4.0) and does not contain it. There is an
-//! [ONNX file](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-ctc-en-conformer-small) of 44 MiB, `model.int8.onnx`,
-//! for Android and any CPU, and a [Core ML model](https://github.com/ghotriw/speech-align/releases/tag/models-1) of
-//! 26 MiB for iOS 18, macOS 15 and later. Core ML needs it compiled, as a folder `.mlmodelc`: Xcode does it, or
-//! `xcrun coremlcompiler compile`.
+//! The crate runs `stt_en_conformer_ctc_small` by NVIDIA (CC-BY-4.0) and does not contain it. A
+//! [release of the repository](https://github.com/ghotriw/speech-align/releases/tag/models-1) has it as an ONNX file of
+//! 44 MiB for Android and any CPU, and as a Core ML model of 26 MiB for iOS 18, macOS 15 and later. Core ML needs it
+//! compiled, as a folder `.mlmodelc`: Xcode does it, or `xcrun coremlcompiler compile`.
 //!
 //! # Features
 //!

@@ -24,7 +24,7 @@ silence of more than 0.4 s. The interviewer is cut out.
 13 words, 0.05 %, are taken as not said. The errors over 100 ms are counted from the usual one, which is 3 to 13 ms.
 
 ```sh
-cargo run --release -p accuracy --bin buckeye -- models/conformer-ctc-small-int8.onnx CORPUS/s0901b CORPUS/s0903a ...
+cargo run --release -p accuracy --bin buckeye -- models/conformer-ctc-small-en-int8.onnx CORPUS/s0901b CORPUS/s0903a ...
 ```
 
 The recordings are s0901b s0903a s1001b s1003a s1101b s1103b s1201b s1203a s1301b s1303a s1401b s1403a s1501b s1502b

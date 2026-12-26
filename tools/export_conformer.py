@@ -8,7 +8,7 @@
 #     "torch==2.7.0",
 # ]
 # ///
-"""Makes models/conformer.mlpackage for the Neural Engine: uv run tools/export_conformer.py models
+"""Makes models/conformer-ctc-small-en.mlpackage for the Neural Engine: uv run tools/export_conformer.py models
 
 Without uv install the packages listed above. It downloads the ONNX model (85 MB), which is NVIDIA's
 stt_en_conformer_ctc_small under CC-BY-4.0, and runs its graph in PyTorch, because coremltools does not read ONNX. The
@@ -172,4 +172,4 @@ package.license = "CC-BY-4.0"
 package.short_description = "stt_en_conformer_ctc_small, converted by speech-align"
 heard = package.predict({"x": spectrum})["y"][0].argmax(1)
 print(f"{100 * (heard == expected).mean():.1f} % of the symbols are those of the ONNX model")
-package.save(str(out / "conformer.mlpackage"))
+package.save(str(out / "conformer-ctc-small-en.mlpackage"))

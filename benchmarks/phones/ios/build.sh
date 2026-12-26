@@ -5,9 +5,10 @@
 set -e
 cd "$(dirname "$0")"
 mkdir -p Fixtures
-cp -c ../../../models/conformer-ctc-small-int8.onnx Fixtures/conformer.onnx
+cp -c ../../../models/conformer-ctc-small-en-int8.onnx Fixtures/conformer.onnx
 rm -rf Fixtures/conformer.mlmodelc
-xcrun coremlcompiler compile ../../../models/conformer.mlpackage Fixtures >/dev/null
+xcrun coremlcompiler compile ../../../models/conformer-ctc-small-en.mlpackage Fixtures >/dev/null
+mv Fixtures/conformer-ctc-small-en.mlmodelc Fixtures/conformer.mlmodelc
 cp -c ../fixtures/* Fixtures/
 IPHONEOS_DEPLOYMENT_TARGET=18.0 CARGO_PROFILE_RELEASE_STRIP=debuginfo cargo build --release --lib -p phone-bench \
     --target aarch64-apple-ios --target-dir ../../../target

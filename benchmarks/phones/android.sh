@@ -4,7 +4,7 @@
 # It takes benchmarks/phones/fixtures/short.mp3 and short.txt: bring your own. NDK is the folder of the Android NDK.
 set -e
 cd "$(dirname "$0")/../.."
-serial=$1 name=$2 window=$3 context=$4 threads=$5 model=conformer-ctc-small-int8
+serial=$1 name=$2 window=$3 context=$4 threads=$5 model=conformer-ctc-small-en-int8
 tools=${NDK:-/opt/homebrew/share/android-ndk}/toolchains/llvm/prebuilt/darwin-x86_64
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$tools/bin/aarch64-linux-android33-clang"
 CARGO_PROFILE_RELEASE_STRIP=debuginfo cargo build --quiet --release --bin phone-bench -p phone-bench \
