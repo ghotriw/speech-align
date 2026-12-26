@@ -38,7 +38,9 @@ class MainActivity : Activity() {
     private lateinit var start: Button
     private lateinit var buttons: LinearLayout
     private val finished = StringBuilder()
-    private val data = JSONObject()
+    private var data = JSONObject()
+    /** Whether the file has the results that are on the screen. */
+    private var stored = false
     private var connection: ServiceConnection? = null
     private val here by lazy { testsHere(intent.getBooleanExtra("all", false)) }
 
@@ -68,7 +70,13 @@ class MainActivity : Activity() {
         }
         setContentView(FrameLayout(this).apply { fitsSystemWindows = true; addView(column) })
         output.text = "$device\n\nClose other apps, keep this one open, and unplug the charger if you can."
-        if (intent.getBooleanExtra("run", false) && state == null) begin() else restore()
+        if (intent.getBooleanExtra("run", false) && state == null) begin() else restore(state?.getString("results"))
+    }
+
+    /** Results without a file, because there was no room, are kept here while another app is on the screen. */
+    override fun onSaveInstanceState(state: Bundle) {
+        super.onSaveInstanceState(state)
+        if (!stored && data.has("text")) state.putString("results", data.toString())
     }
 
     override fun onDestroy() {
@@ -85,7 +93,8 @@ class MainActivity : Activity() {
 
     private fun begin() {
         start.isEnabled = false
-        results.delete()
+        // The file of the last run stays until this one has its own.
+        stored = false
         data.remove("text")
         // Models a run left behind that did not finish, perhaps of an older version of the app.
         filesDir.listFiles()?.filter { ".onnx" in it.name }?.forEach(File::delete)
@@ -169,17 +178,24 @@ class MainActivity : Activity() {
     private val results get() = File(File(filesDir, "results"), fileName)
 
     /** Why it did not work, if so. */
-    private fun store(): String? = runCatching {
-        results.parentFile?.mkdirs()
+    private fun store(): String? {
         val part = File(results.path + ".part")
-        part.writeText(data.toString(1))
-        if (!part.renameTo(results)) throw IOException("the file cannot be renamed")
-    }.exceptionOrNull()?.message
+        val error = runCatching {
+            results.parentFile?.mkdirs()
+            part.writeText(data.toString(1))
+            if (!part.renameTo(results)) throw IOException("the file cannot be renamed")
+        }.exceptionOrNull()
+        if (error != null) part.delete()
+        stored = error == null
+        return error?.let { it.message ?: it.toString() }
+    }
 
-    private fun restore() {
-        val text = runCatching { JSONObject(results.readText()).getString("text") }.getOrNull() ?: return
-        finished.clear().append(text)
-        output.text = "$finished\nThese are the results of the last run."
+    /** Shows the results kept in memory, or else those of the file. */
+    private fun restore(kept: String?) {
+        data = runCatching { JSONObject(kept ?: results.readText()) }.getOrNull()?.takeIf { it.has("text") } ?: return
+        stored = kept == null
+        finished.clear().append(data.getString("text"))
+        output.text = "$finished\nThese are the results of the last complete run, ${data.optString("started").take(16)} UTC."
         buttons.visibility = View.VISIBLE
     }
 
@@ -187,7 +203,7 @@ class MainActivity : Activity() {
 
     /** A file with every single measurement. */
     private fun share() {
-        if (!results.exists() && store() != null) {
+        if (!stored && store() != null) {
             Toast.makeText(this, "There is no room for the file. Use Copy text.", Toast.LENGTH_LONG).show()
             return
         }
@@ -210,9 +226,8 @@ class MainActivity : Activity() {
     override fun onActivityResult(request: Int, answer: Int, intent: Intent?) {
         val uri = intent?.data?.takeIf { answer == RESULT_OK } ?: return
         val saved = runCatching {
-            if (!results.exists() && !data.has("text")) throw IOException("the results are gone")
             val stream = contentResolver.openOutputStream(uri, "wt") ?: throw IOException("the folder cannot be written to")
-            stream.use { it.write(if (results.exists()) results.readBytes() else data.toString(1).toByteArray()) }
+            stream.use { it.write(data.toString(1).toByteArray()) }
         }
         val message = saved.fold({ "Saved" }, { "Not saved: ${it.message}. Try another folder, or Share." })
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()

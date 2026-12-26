@@ -151,21 +151,24 @@ the others, but 5 + 1 s for the Conformer in the last five rows.
 
 ### On the NPU of a Snapdragon
 
-HONOR 400 Pro, Snapdragon 8 Gen 3, with the first version of `benchmarks/android`. Speed of the model alone, 5 s of every
-7 s counted:
+HONOR 400 Pro, Snapdragon 8 Gen 3, Android 16, with version 2 of `benchmarks/android`. Speed of the model alone, without
+decoding and features, 5 s of every 7 s counted:
 
-| | Speed | Same symbols as on a computer |
-|---|---:|---:|
-| Conformer, NPU | 275x | 78.9 % |
-| Conformer INT8, CPU | 51x | 100 % |
-| wav2vec2 INT8, CPU | 10x | 96.3 % |
-| wav2vec2, NPU | the compiler refused it | |
+| | Speed | Same symbols as on a computer | First load, later loads | Peak memory |
+|---|---:|---:|---:|---:|
+| Conformer, NPU | **443x** | 100 % | 10.3 s, 0.2 s | 637 MB |
+| Conformer INT8, CPU | 37x | 100 % | 1.0 s | 265 MB |
+| wav2vec2, NPU | 23x | 99.1 % | 112.7 s, 0.7 s | 2328 MB |
+| wav2vec2 INT8, CPU | 10x | 96.3 % | 0.3 s | 517 MB |
 
-The NPU counts with 16-bit floats, which end at 65504. The Conformer spells out its layer norms, and nine of the 80
-squares inside go beyond that, up to 460 million. Rounding every step to 16 bits on a computer gives 81.7 %, nearly what
-the phone gave. The second version puts one operation for each norm and scales its input, which gives 100 % in the same
-calculation. Its wav2vec2 has its long convolutions cut into slices, as Qualcomm does for WavLM, and one product in the
-last layer scaled: 99 %. Neither has been on a phone yet.
+None slowed down in 20 s. wav2vec2 on the NPU is slower than the Conformer on the CPU, so Android gets the Conformer.
+
+The first version had 275x and only 78.9 % for the Conformer, and the compiler refused wav2vec2. The NPU counts with
+16-bit floats, which end at 65504. The Conformer spells out its layer norms, and nine of the 80 squares inside go beyond
+that, up to 460 million. `tools/half_precision.py` rounds every step to 16 bits on a computer and foresaw it: 81.7 % for
+the first version, 100 % and 99 % for the second. That one puts one operation for each norm and scales its input, cuts the
+long convolutions of wav2vec2 into slices, as Qualcomm does for WavLM, and scales one product in its last layer. The NPU
+needs `ADSP_LIBRARY_PATH` set to the app's library folder: what ONNX Runtime sets by itself does not work.
 
 ### On phones with ONNX Runtime
 

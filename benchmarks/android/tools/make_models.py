@@ -87,8 +87,7 @@ def attention(module, query, key, value, mask, scaling=None, **rest):
 
 
 def for_npu(model):
-    """wav2vec2 with nothing in it that is too long or too large for an NPU."""
-    wav2vec2.eager_attention_forward = attention
+    """wav2vec2 with nothing in it that is too long for an NPU. `attention` keeps the numbers small."""
     layers = model.wav2vec2.feature_extractor.conv_layers
     layers[0] = First(layers[0])
     for index in range(1, 7):
@@ -99,7 +98,10 @@ def for_npu(model):
 def one_step_norms(path, inputs):
     """Puts one operation for the eight that make up every layer norm of the Conformer. An NPU counts with 16 bits, which
     end at 65504, and the squares inside reach 460 million. The norm does not change when its input is scaled, so large
-    inputs are made small first."""
+    inputs are made small first.
+
+    Epsilon is not scaled along, as it should be to the letter: 1e-5 / 512² is zero in 16 bits, and then nothing guards
+    the division. It changes the norms by 0.005 % at most, measured with speech, noise and silence."""
     model = onnx.load(path)
     graph = model.graph
     maker = {name: node for node in graph.node for name in node.output}
@@ -188,9 +190,12 @@ def features(sound, bands=80):
 
 
 full = out / "full.tmp"
+original, wav2vec2.eager_attention_forward = wav2vec2.eager_attention_forward, attention
 with torch.no_grad():
     torch.onnx.export(Scores(npu=True).eval(), torch.randn(1, SAMPLES), str(full), input_names=["x"], output_names=["y"],
                       opset_version=20, dynamo=False)
+# The model for the CPU, and what the one for the NPU is compared with, are as Transformers has them.
+wav2vec2.eager_attention_forward = original
 simplify(full, out / "wav2vec2-npu.onnx")
 with torch.no_grad():
     torch.onnx.export(Scores().eval(), torch.randn(1, SAMPLES), str(full), input_names=["x"], output_names=["y"],

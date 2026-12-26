@@ -9,8 +9,8 @@ android {
         applicationId = "io.github.ghotriw.speechalign.benchmark"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "2.1"
+        versionCode = 4
+        versionName = "2.2"
         ndk { abiFilters += "arm64-v8a" }
     }
     // The NPU's own processor reads its libraries from files, not out of the APK.
