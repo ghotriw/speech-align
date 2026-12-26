@@ -429,7 +429,7 @@ mod tests {
                 '|' => 4,
                 _ => vocabulary.spell(&letter.to_string())[0],
             }] = 0.0;
-            emissions.push(&row).unwrap();
+            emissions.push(&row, &[0.0; 320]).unwrap();
         }
         emissions
     }
@@ -445,7 +445,7 @@ mod tests {
             for symbol in vocabulary.spell(word).into_iter().chain([1024]) {
                 let mut row = [-15.0; 1025];
                 row[symbol] = 0.0;
-                emissions.push(&row).unwrap();
+                emissions.push(&row, &[0.0; 640]).unwrap();
             }
         }
         let text = "Remember these nobody reads this extraordinary passage real conversations";

@@ -26,14 +26,32 @@ hand. The Swift package runs with eSpeak-NG and `AppleRecognizer`. A word taken 
 | Start > 200 ms | 8.74 % | 1.27 % | **0.41 %** |
 | Start > 500 ms | 1.78 % | 0.49 % | **0.13 %** |
 | Start after a pause > 500 ms | 9.66 % | 2.84 % | **0.62 %** |
-| End > 100 ms | 20.21 % | **5.05 %** | 8.73 % |
-| End > 200 ms | 7.52 % | **1.10 %** | 2.67 % |
-| End before a pause, median error | 71 ms | **39 ms** | 76 ms |
-| End before a pause > 200 ms | 20.40 % | **2.12 %** | 10.85 % |
+| End > 100 ms | 20.21 % | **4.13 %** | 5.87 % |
+| End > 200 ms | 7.52 % | **1.12 %** | 1.59 % |
+| End before a pause, median error | 71 ms | **25 ms** | **25 ms** |
+| End before a pause > 200 ms | 20.40 % | **2.77 %** | 6.61 % |
 | Words taken as not said | | 0.15 % | 0.05 % |
 
 Starts over 0.5 s off, word by word: wav2vec2 is right in 428 where Swift is wrong, Swift in 95 where wav2vec2 is; for
 the Conformer 448 and 22. `swift/compare.py` repeats it.
+
+### Ends before pauses
+
+A model knows which sound is the last, but not how long it lasts. `src/loudness.rs` looks near the end it gives for the
+place where the sound falls half way, in decibels, from the word to the pause. The same recordings, before and after:
+
+| | wav2vec2 | Conformer |
+|---|---:|---:|
+| End before a pause, median error | 40 → 25 ms | 78 → 25 ms |
+| End before a pause > 100 ms | 11.91 → 10.65 % | 39.09 → 14.20 % |
+| End before a pause > 200 ms | 2.53 → 2.77 % | 10.94 → 6.61 % |
+| All ends > 100 ms | 5.57 → 4.65 % | 11.01 → 6.54 % |
+
+The numbers in it were chosen on 16 recordings of speakers 1 to 8. Most of what is left is breath after a word, which is
+loud too. wav2vec2 needs less help, so its ends are looked for in 0.16 s and those of the Conformer in 0.4 s. When the
+pause is not 6 dB quieter than the word, as with music, the end of the model stays. Noise mixed into the recordings of
+speakers 1 to 8 (Conformer, ends before a silence of 0.15 s or more, 82 ms without this): 22 ms as they are, 31 ms with
+hiss at -30 dB, 57 ms at -20 dB, 32 ms with music at -20 dB, 53 ms at -10 dB.
 
 ## Chapter of 56 minutes on phones
 
@@ -254,7 +272,7 @@ window of 15 s and halves the speed. `Model::load` asks for `AutoDevicePolicy::P
 
 ### Not done
 
-- Better ends before pauses with the Conformer.
+- Telling breath after a word from the word.
 - Single words that are not said are found less than half of the time; the others get a time next to their neighbours.
 - Roman numerals are read as letters.
 - Swift and Kotlin bindings, progress and cancellation.

@@ -13,6 +13,7 @@ use ort::{
 use crate::core_ml::CoreMl;
 #[cfg(feature = "onnx")]
 use crate::features::{BANDS, Mel};
+use crate::loudness;
 use crate::vocabulary::{CONFORMER, Vocabulary, WAV2VEC2};
 use crate::{Error, SAMPLE_RATE};
 
@@ -20,7 +21,7 @@ use crate::{Error, SAMPLE_RATE};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Kind {
-    /// wav2vec2-base-960h: hears letters. The best ends of words; for Apple devices.
+    /// wav2vec2-base-960h: hears letters. Seldom off by 0.1 s; for Apple devices.
     Wav2Vec2,
     /// stt_en_conformer_ctc_small: hears parts of words. Small and quick; for Android.
     Conformer,
@@ -39,6 +40,9 @@ pub(crate) struct Profile {
     pub end_early: (f32, f32),
     /// The same before a pause, where the last sound is long.
     pub end_early_before_pause: (f32, f32),
+    /// How much later than that the sound may become quiet, in steps of loudness. More finds the ends of long sounds, but
+    /// also takes a breath after the word for a part of it.
+    pub quiet_within: usize,
     /// The usual costs of `AlignOptions`.
     pub other_sound_penalty: f32,
     pub skip_penalty: f32,
@@ -53,6 +57,7 @@ static WAV2VEC2_PROFILE: Profile = Profile {
     start_late: 0.048,
     end_early: (0.025, 0.0),
     end_early_before_pause: (0.09, 0.0),
+    quiet_within: 16,
     other_sound_penalty: 1.5,
     skip_penalty: 50.0,
     skip_symbol_penalty: 4.0,
@@ -66,6 +71,7 @@ static CONFORMER_PROFILE: Profile = Profile {
     start_late: 0.043,
     end_early: (0.011, 0.028),
     end_early_before_pause: (0.129, 0.023),
+    quiet_within: 40,
     other_sound_penalty: 3.0,
     skip_penalty: 10.0,
     skip_symbol_penalty: 8.0,
@@ -84,9 +90,18 @@ impl Kind {
         self.profile().hop as f32 / SAMPLE_RATE as f32
     }
 
-    /// Bytes of `Emissions` a frame.
-    pub fn symbols(self) -> usize {
+    /// Bytes a frame takes in [`Emissions::bytes`].
+    pub fn frame_bytes(self) -> usize {
+        self.symbols() + self.steps()
+    }
+
+    fn symbols(self) -> usize {
         self.profile().symbols
+    }
+
+    /// Steps of loudness a frame.
+    fn steps(self) -> usize {
+        self.profile().hop / loudness::STEP
     }
 }
 
@@ -135,11 +150,12 @@ pub enum CoreMlUnits {
     All,
 }
 
-/// Log probabilities of every symbol, frame by frame.
+/// What a model heard: log probabilities of every symbol, frame by frame, and how loud the sound was.
 #[derive(Clone)]
 pub struct Emissions {
     kind: Kind,
-    /// A byte each, finer for likely symbols: an hour of the Conformer would take 370 MB as f32.
+    /// For every frame the log probabilities, then the loudness of its steps. A byte each, finer for likely symbols: an
+    /// hour of the Conformer would take 370 MB as f32.
     bytes: Vec<u8>,
 }
 
@@ -157,13 +173,13 @@ static LOG_PROBABILITIES: LazyLock<[f32; 256]> =
 impl Emissions {
     /// What [`bytes`](Self::bytes) gave before, for a model of the same kind.
     pub fn from_bytes(kind: Kind, bytes: Vec<u8>) -> Result<Self, Error> {
-        if !bytes.len().is_multiple_of(kind.symbols()) {
+        if !bytes.len().is_multiple_of(kind.frame_bytes()) {
             return Err(Error::InvalidEmissions);
         }
         Ok(Self { kind, bytes })
     }
 
-    /// Everything in here, to be saved: [`Kind::symbols`] bytes a frame. The format may change with the minor version
+    /// Everything in here, to be saved: [`Kind::frame_bytes`] bytes a frame. The format may change with the minor version
     /// of this crate, so keep the version next to the bytes.
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
@@ -176,31 +192,42 @@ impl Emissions {
 
     /// How many frames, of [`Kind::frame_seconds`] each.
     pub fn frames(&self) -> usize {
-        self.bytes.len() / self.kind.symbols()
+        self.bytes.len() / self.kind.frame_bytes()
     }
 
     /// The most probable symbol of every frame and its log probability.
     pub(crate) fn best(&self) -> impl Iterator<Item = (usize, f32)> {
-        self.bytes.chunks(self.kind.symbols()).map(|row| {
-            let (symbol, &byte) = row.iter().enumerate().min_by_key(|(_, byte)| **byte).expect("symbols");
+        self.bytes.chunks(self.kind.frame_bytes()).map(|row| {
+            let (symbol, &byte) =
+                row[..self.kind.symbols()].iter().enumerate().min_by_key(|(_, byte)| **byte).expect("symbols");
             (symbol, LOG_PROBABILITIES[usize::from(byte)])
         })
     }
 
     pub(crate) fn get(&self, frame: usize, symbol: usize) -> f32 {
-        LOG_PROBABILITIES[usize::from(self.bytes[frame * self.kind.symbols() + symbol])]
+        LOG_PROBABILITIES[usize::from(self.bytes[frame * self.kind.frame_bytes() + symbol])]
+    }
+
+    /// How many steps of loudness.
+    pub(crate) fn steps(&self) -> usize {
+        self.frames() * self.kind.steps()
+    }
+
+    pub(crate) fn loudness(&self, step: usize) -> u8 {
+        let steps = self.kind.steps();
+        self.bytes[step / steps * self.kind.frame_bytes() + self.kind.symbols() + step % steps]
     }
 
     fn push_silence(&mut self, frames: usize) {
         for _ in 0..frames {
             let first = self.bytes.len();
-            self.bytes.resize(first + self.kind.symbols(), u8::MAX);
+            self.bytes.resize(first + self.kind.frame_bytes(), u8::MAX);
             self.bytes[first + self.kind.profile().blank] = 0;
         }
     }
 
-    /// Adds a frame of scores that need not add up to 1.
-    pub(crate) fn push(&mut self, scores: &[f32]) -> Result<(), Error> {
+    /// Adds a frame: scores that need not add up to 1, and its sound.
+    pub(crate) fn push(&mut self, scores: &[f32], sound: &[f32]) -> Result<(), Error> {
         let largest = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
         let sum: f32 = scores.iter().map(|score| (score - largest).exp()).sum();
         if !largest.is_finite() || !sum.is_finite() {
@@ -208,6 +235,7 @@ impl Emissions {
         }
         let all = largest + sum.ln();
         self.bytes.extend(scores.iter().map(|score| ((all - score).max(0.0).sqrt() * FINENESS).round() as u8));
+        self.bytes.extend(sound.chunks(loudness::STEP).map(loudness::of));
         Ok(())
     }
 }
@@ -311,7 +339,7 @@ impl Model {
 
     /// Adds `frames` frames of the piece, after the first `skipped` ones.
     fn run(&mut self, piece: &[f32], skipped: usize, frames: usize, emissions: &mut Emissions) -> Result<(), Error> {
-        let symbols = self.kind.symbols();
+        let (symbols, hop) = (self.kind.symbols(), self.kind.profile().hop);
         if piece.iter().all(|sample| (sample - piece[0]).abs() < SILENCE) {
             // With half precision wav2vec2 hears words in a sound without any change.
             emissions.push_silence(frames);
@@ -324,8 +352,9 @@ impl Model {
             }
             // A model may give a frame less than the sound has: the last one is said twice.
             let last = scores.len() / symbols - 1;
-            (skipped..skipped + frames)
-                .try_for_each(|frame| emissions.push(&scores[frame.min(last) * symbols..][..symbols]))
+            (skipped..skipped + frames).try_for_each(|frame| {
+                emissions.push(&scores[frame.min(last) * symbols..][..symbols], &piece[frame * hop..][..hop])
+            })
         };
         match &mut self.backend {
             Backend::None(never) => match *never {},
@@ -442,8 +471,8 @@ mod tests {
 
     #[test]
     fn damaged_emissions_are_refused() {
-        assert!(matches!(Emissions::from_bytes(Kind::Wav2Vec2, vec![0; 33]), Err(Error::InvalidEmissions)));
-        assert_eq!(Emissions::from_bytes(Kind::Wav2Vec2, vec![0; 64]).unwrap().frames(), 2);
+        assert!(matches!(Emissions::from_bytes(Kind::Wav2Vec2, vec![0; 35]), Err(Error::InvalidEmissions)));
+        assert_eq!(Emissions::from_bytes(Kind::Wav2Vec2, vec![0; 68]).unwrap().frames(), 2);
     }
 
     #[test]
@@ -459,14 +488,14 @@ mod tests {
         let mut emissions = Emissions { kind: Kind::Wav2Vec2, bytes: Vec::new() };
         let mut scores = [-12.0; 32];
         (scores[3], scores[7]) = (5.0, 3.0);
-        emissions.push(&scores).unwrap();
+        emissions.push(&scores, &[0.0; 320]).unwrap();
         // ln(1 / (1 + e^-2)) and 2 less
         assert!((emissions.get(0, 3) + 0.127).abs() < 0.005, "{}", emissions.get(0, 3));
         assert!((emissions.get(0, 7) + 2.127).abs() < 0.04, "{}", emissions.get(0, 7));
         assert!((emissions.get(0, 0) + 17.127).abs() < 0.1, "{}", emissions.get(0, 0));
         assert_eq!(emissions.best().next().unwrap().0, 3);
         scores[5] = f32::NAN;
-        assert!(matches!(emissions.push(&scores), Err(Error::NotNumbers)));
-        assert!(matches!(emissions.push(&[f32::NEG_INFINITY; 32]), Err(Error::NotNumbers)));
+        assert!(matches!(emissions.push(&scores, &[0.0; 320]), Err(Error::NotNumbers)));
+        assert!(matches!(emissions.push(&[f32::NEG_INFINITY; 32], &[0.0; 320]), Err(Error::NotNumbers)));
     }
 }

@@ -8,5 +8,6 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). 
 The first version.
 
 - Finds the start and end of every word of an English text in a recording, and the words the recording leaves out.
+- Finds ends before pauses by the loudness of the sound.
 - Runs Conformer-CTC Small and wav2vec2-base-960h with ONNX Runtime, and wav2vec2 with Core ML.
 - Reads MP3, AAC, ALAC, FLAC, Vorbis and WAV.

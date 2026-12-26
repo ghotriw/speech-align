@@ -52,7 +52,7 @@ The library does not contain a model. It knows two:
 | | wav2vec2-base-960h | Conformer-CTC Small |
 |---|---|---|
 | Meant for | iPhone and Mac: Core ML on the Neural Engine, 180 MiB. Also ONNX, 117 MiB | Android, or any CPU: ONNX, 44 MiB |
-| Better at | the ends of words | large errors, size, speed on a CPU |
+| Better at | fewer small errors, over 0.1 s | fewer large errors at the start of a word, size, speed on a CPU |
 | How to get it | `uv run tools/export_coreml.py models`, then `xcrun coremlcompiler compile models/wav2vec2.mlpackage models`. For ONNX `uv run tools/export_model.py models` | The download above. SHA-256 `66cfde4ce0b6da9e1a4352e58f0c968f87da23070cf229c81ae0d520cddad2a2` |
 | License | Apache-2.0 | CC-BY-4.0, NVIDIA |
 

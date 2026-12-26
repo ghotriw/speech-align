@@ -28,6 +28,7 @@ mod ctc;
 mod error;
 #[cfg(feature = "onnx")]
 mod features;
+mod loudness;
 mod model;
 mod text;
 mod vocabulary;
@@ -89,7 +90,7 @@ pub fn align(emissions: &Emissions, text: &str, options: &AlignOptions) -> Resul
     let words = text::words(text);
     let mut found = ctc::align(emissions, &words, options)?;
     let end = emissions.frames() as f32 * emissions.kind().frame_seconds();
-    correct(&mut found, end, emissions.kind());
+    correct(&mut found, end, emissions.kind(), |start, guess, next| loudness::end(emissions, start, guess, next));
     let letters: Vec<usize> = words.iter().map(|word| text[word.range.clone()].chars().count()).collect();
     let times = place(&found, &letters, end);
     let word = |(word, (start, end, score, status)): (text::Word, _)| AlignedWord {
@@ -103,8 +104,9 @@ pub fn align(emissions: &Emissions, text: &str, options: &AlignOptions) -> Resul
     Ok(words.into_iter().zip(times).map(word).collect())
 }
 
-/// Moves the times to where people hear the words begin and end.
-fn correct(words: &mut [Found], recording_end: f32, kind: Kind) {
+/// Moves the times to where people hear the words begin and end. `quiet` finds the end of a word before a pause by its
+/// start, the end as far as the model knows it, and the start of the next word.
+fn correct(words: &mut [Found], recording_end: f32, kind: Kind, quiet: impl Fn(f32, f32, f32) -> Option<f32>) {
     let profile = kind.profile();
     let mut next = recording_end;
     for word in words.iter_mut().rev() {
@@ -113,7 +115,8 @@ fn correct(words: &mut [Found], recording_end: f32, kind: Kind) {
         let early = |(always, a_letter): (f32, f32)| *end + always + a_letter * *last as f32;
         let usual = early(profile.end_early);
         let moved = if next - usual > PAUSE { early(profile.end_early_before_pause) } else { usual };
-        *end = if next - moved < NO_BREAK { next } else { moved }.max(*start);
+        *end = if next - moved < NO_BREAK { next } else { quiet(*start, moved, next).unwrap_or(moved).min(next) }
+            .max(*start);
         next = *start;
     }
 }
@@ -173,7 +176,7 @@ mod tests {
     #[test]
     fn corrected_words_do_not_overlap() {
         let mut words = [said(0.02, 0.2), said(0.2, 0.4), Found::NotSaid, said(1.0, 1.2)];
-        correct(&mut words, 1.25, Kind::Wav2Vec2);
+        correct(&mut words, 1.25, Kind::Wav2Vec2, |_, _, _| None);
         let round = |time: f32| (time * 1000.0).round();
         let times: Vec<_> = place(&words, &[1; 4], 1.25).iter().map(|word| (round(word.0), round(word.1))).collect();
         assert_eq!(times, [(0.0, 152.0), (152.0, 490.0), (490.0, 490.0), (952.0, 1250.0)]);

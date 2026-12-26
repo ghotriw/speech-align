@@ -171,13 +171,13 @@ struct Counts {
 
 fn measure(recordings: &[Recording], words: &[Word], options: &AlignOptions, counts: &mut Counts) {
     let kind = recordings[0].emissions.kind();
-    let symbols = kind.symbols();
+    let row = kind.frame_bytes();
     let (mut bytes, mut text, mut truth) = (Vec::new(), String::new(), Vec::new());
     for word in words {
-        let start = (bytes.len() / symbols) as f32 * kind.frame_seconds() + word.delay;
+        let start = (bytes.len() / row) as f32 * kind.frame_seconds() + word.delay;
         if word.said {
             let Range { start, end } = word.frames;
-            bytes.extend_from_slice(&recordings[word.source].emissions.bytes()[start * symbols..end * symbols]);
+            bytes.extend_from_slice(&recordings[word.source].emissions.bytes()[start * row..end * row]);
         }
         if word.written {
             truth.push((text.len(), word.said.then_some(start)));
