@@ -69,7 +69,7 @@ private class Run(private val context: Context, private val test: Test, private 
         val model = unpack("${test.model}.onnx")
         val session = open(model)
         val inputs = inputs(session)
-        val expected = shorts("${test.kind}.expected")
+        val expected = shorts("conformer.expected")
         val times = mutableListOf<Double>()
         var symbols = IntArray(0)
         repeat(WARM_UP) { session.run(inputs).close() }
@@ -88,7 +88,6 @@ private class Run(private val context: Context, private val test: Test, private 
         val same = symbols.indices.count { it < expected.size && symbols[it] == expected[it].toInt() }
         result.put("same", 100.0 * same / expected.size).put("symbols", JSONArray(symbols.toList()))
         result.put("notNumbers", symbols.count { it < 0 })
-        if (test.kind == "wav2vec2") result.put("heard", letters(symbols))
         // Before the long run, which would fill the profile.
         if (result.optString("where") == "partly") result.put("where", providers(session))
         long(session, inputs)
@@ -192,8 +191,8 @@ private class Run(private val context: Context, private val test: Test, private 
     }
 
     private fun inputs(session: OrtSession): Map<String, OnnxTensor> {
-        val sound = bytes("${test.kind}.input").asFloatBuffer()
-        val shape = if (test.kind == "wav2vec2") longArrayOf(1, 112_000) else longArrayOf(1, 80, 700)
+        val sound = bytes("conformer.input").asFloatBuffer()
+        val shape = longArrayOf(1, 80, 700)
         return session.inputNames.associateWith { name ->
             if (name == "length") OnnxTensor.createTensor(environment, LongBuffer.wrap(longArrayOf(700)), longArrayOf(1))
             else OnnxTensor.createTensor(environment, sound.duplicate() as FloatBuffer, shape)
@@ -212,12 +211,6 @@ private class Run(private val context: Context, private val test: Test, private 
             }
             best
         }
-    }
-
-    private fun letters(symbols: IntArray): String {
-        val letters = "-<>?|ETAONIHSRDLUMWCFGYPBVK'XJQZ"
-        val said = symbols.filterIndexed { index, symbol -> symbol > 3 && (index == 0 || symbols[index - 1] != symbol) }
-        return said.map { letters[it] }.joinToString("").replace('|', ' ').trim()
     }
 
     private fun bytes(name: String): ByteBuffer = context.assets.open(name).use {

@@ -1,6 +1,6 @@
 //! cargo run --release -p accuracy --bin emissions -- model.onnx corpus/s0901b corpus/s1001b ...
 //!
-//! Saves what the model hears in recordings of the Buckeye Corpus to .tmp/emissions/NAME.KIND, for
+//! Saves what the model hears in recordings of the Buckeye Corpus to .tmp/emissions/NAME, for
 //! `mismatch`. JOBS recordings are read at a time.
 
 use std::path::Path;
@@ -23,7 +23,7 @@ fn main() {
                     let (sound, _) = accuracy::read(folder, f32::MAX, false);
                     let emissions = model.emissions([Ok(sound)]).expect("model");
                     let name = folder.file_name().expect("folder").to_string_lossy();
-                    let path = format!(".tmp/emissions/{name}.{:?}", emissions.kind());
+                    let path = format!(".tmp/emissions/{name}");
                     std::fs::write(path, emissions.bytes()).expect("emissions");
                 }
             });

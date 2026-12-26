@@ -6,9 +6,9 @@ import SwiftUI
 
 /// Runs one engine and ends, so that its peak of memory is its own:
 ///
-///     devicectl device process launch --console ... io.github.ghotriw.AlignBench short conformer 5 1 4   (or wav2vec2)
+///     devicectl device process launch --console ... io.github.ghotriw.AlignBench short onnx 5 1 4
 ///     devicectl device process launch --console ... io.github.ghotriw.AlignBench short cycles
-///     devicectl device process launch --console ... io.github.ghotriw.AlignBench short coreml     (or coreml-conformer)
+///     devicectl device process launch --console ... io.github.ghotriw.AlignBench short coreml
 ///     devicectl device process launch --console ... io.github.ghotriw.AlignBench short coreml-plan ne
 ///     devicectl device process launch --console ... io.github.ghotriw.AlignBench chapter swift
 ///     devicectl device process launch --console ... io.github.ghotriw.AlignBench chapter swift-apple
@@ -95,18 +95,17 @@ private func measure(_ arguments: [String]) async -> String {
     let before = footprint().now
     let heat = Heat()
     var report: String
-    if ["coreml", "coreml-conformer"].contains(arguments[1]) {
-        let model = arguments[1] == "coreml" ? "wav2vec2.mlmodelc" : "conformer.mlmodelc"
-        report = rust(fixtures.appending(path: model), audio, text, output, 5, 1, 0)
+    if arguments[1] == "coreml" {
+        report = rust(fixtures.appending(path: "conformer.mlmodelc"), audio, text, output, 5, 1, 0)
     } else if arguments[1] == "coreml-plan", arguments.count == 3 {
-        report = await plan(fixtures.appending(path: "wav2vec2.mlmodelc"), units: arguments[2])
+        report = await plan(fixtures.appending(path: "conformer.mlmodelc"), units: arguments[2])
     } else if arguments[1] == "cycles" {
-        report = cycles(model: fixtures.appending(path: "wav2vec2.mlmodelc"), audio, text, output)
-    } else if ["wav2vec2", "conformer"].contains(arguments[1]), arguments.count == 5, let window = Float(arguments[2]),
+        report = cycles(model: fixtures.appending(path: "conformer.mlmodelc"), audio, text, output)
+    } else if arguments[1] == "onnx", arguments.count == 5, let window = Float(arguments[2]),
         let context = Float(arguments[3]), let threads = Int(arguments[4])
     {
         report = rust(
-            fixtures.appending(path: arguments[1] + ".onnx"), audio, text, output, window, context, threads)
+            fixtures.appending(path: "conformer.onnx"), audio, text, output, window, context, threads)
     } else if arguments[1].hasPrefix("swift") {
         report = await swift(audio: audio, text: text, output: output, recognizer: arguments[1] == "swift-apple")
     } else {

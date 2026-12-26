@@ -16,14 +16,12 @@ use objc2_core_ml::{
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber, NSString, NSURL};
 
 use crate::features::{BANDS, STEP};
-use crate::{CoreMlUnits, Error, Kind};
+use crate::{CoreMlUnits, Error};
 
-/// A model with an input of a fixed size: 1 x samples for wav2vec2, 1 x bands x columns of a spectrum for the Conformer.
+/// A model with an input of a fixed size: 1 x bands x columns of a spectrum.
 pub(crate) struct CoreMl {
     model: Retained<MLModel>,
     input: Retained<MLMultiArray>,
-    kind: Kind,
-    /// Values in a row of the input: samples or columns.
     columns: usize,
 }
 
@@ -53,9 +51,8 @@ impl CoreMl {
                 .and_then(|input| input.multiArrayConstraint())
                 .ok_or_else(|| Error::core_ml("the model has no input x"))?
                 .shape();
-            let (kind, columns) = match *sizes(&shape) {
-                [1, samples] if samples > 1 => (Kind::Wav2Vec2, samples),
-                [1, BANDS, columns] if columns > 1 => (Kind::Conformer, columns),
+            let columns = match *sizes(&shape) {
+                [1, BANDS, columns] if columns > 1 => columns,
                 ref other => return Err(Error::core_ml(format!("the input has the shape {other:?}"))),
             };
             let input = MLMultiArray::initWithShape_dataType_error(
@@ -64,17 +61,13 @@ impl CoreMl {
                 MLMultiArrayDataType::Float32,
             )
             .map_err(failure)?;
-            Ok(Self { model, input, kind, columns })
+            Ok(Self { model, input, columns })
         }
-    }
-
-    pub fn kind(&self) -> Kind {
-        self.kind
     }
 
     /// Samples the input has room for.
     pub fn samples(&self) -> usize {
-        if self.kind == Kind::Conformer { self.columns * STEP } else { self.columns }
+        self.columns * STEP
     }
 
     /// The scores of every frame, `expected` each. Rows shorter than those of the model are filled up with zeros.

@@ -1,7 +1,7 @@
 //! Finds when each word of a known English text is spoken in a recording.
 //!
-//! The recording is read once, piece by piece. A CTC model gives the probability of every letter, or part of a word, 25
-//! or 50 times a second, and Viterbi finds the most probable way to say the text in them.
+//! The recording is read once, piece by piece. A CTC model gives the probability of every part of a word 25 times a
+//! second, and Viterbi finds the most probable way to say the text in them.
 //!
 //! ```no_run
 //! use speech_align::{AlignOptions, Model, ModelOptions, Status, align_file};
@@ -39,7 +39,7 @@ pub use audio::{FileAudio, SAMPLE_RATE};
 pub use ctc::AlignOptions;
 use ctc::Found;
 pub use error::Error;
-pub use model::{CoreMlUnits, Emissions, Kind, Model, ModelOptions};
+pub use model::{CoreMlUnits, Emissions, Model, ModelOptions};
 
 /// A word of the text and when it is said, in seconds from the start of the recording.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,6 +73,13 @@ pub enum Status {
 const PAUSE: f32 = 0.4;
 /// Words closer than this are said without a break.
 const NO_BREAK: f32 = 0.15;
+// The next three, in seconds, were measured on speakers 1 to 8 of the Buckeye Corpus.
+/// How much later than people the model starts a word.
+const START_LATE: f32 = 0.043;
+/// How much earlier it ends one, and how much more for every letter of the last symbol.
+const END_EARLY: (f32, f32) = (0.011, 0.028);
+/// The same before a pause, where the last sound is long.
+const END_EARLY_BEFORE_PAUSE: (f32, f32) = (0.129, 0.023);
 
 /// Aligns the text with an audio file.
 pub fn align_file(
@@ -89,8 +96,8 @@ pub fn align_file(
 pub fn align(emissions: &Emissions, text: &str, options: &AlignOptions) -> Result<Vec<AlignedWord>, Error> {
     let words = text::words(text);
     let mut found = ctc::align(emissions, &words, options)?;
-    let end = emissions.frames() as f32 * emissions.kind().frame_seconds();
-    correct(&mut found, end, emissions.kind(), |start, guess, next| loudness::end(emissions, start, guess, next));
+    let end = emissions.frames() as f32 * Emissions::FRAME_SECONDS;
+    correct(&mut found, end, |start, guess, next| loudness::end(emissions, start, guess, next));
     let letters: Vec<usize> = words.iter().map(|word| text[word.range.clone()].chars().count()).collect();
     let times = place(&found, &letters, end);
     let word = |(word, (start, end, score, status)): (text::Word, _)| AlignedWord {
@@ -106,15 +113,14 @@ pub fn align(emissions: &Emissions, text: &str, options: &AlignOptions) -> Resul
 
 /// Moves the times to where people hear the words begin and end. `quiet` finds the end of a word before a pause by its
 /// start, the end as far as the model knows it, and the start of the next word.
-fn correct(words: &mut [Found], recording_end: f32, kind: Kind, quiet: impl Fn(f32, f32, f32) -> Option<f32>) {
-    let profile = kind.profile();
+fn correct(words: &mut [Found], recording_end: f32, quiet: impl Fn(f32, f32, f32) -> Option<f32>) {
     let mut next = recording_end;
     for word in words.iter_mut().rev() {
         let Found::Said { start, end, last, .. } = word else { continue };
-        *start = (*start - profile.start_late).max(0.0);
+        *start = (*start - START_LATE).max(0.0);
         let early = |(always, a_letter): (f32, f32)| *end + always + a_letter * *last as f32;
-        let usual = early(profile.end_early);
-        let moved = if next - usual > PAUSE { early(profile.end_early_before_pause) } else { usual };
+        let usual = early(END_EARLY);
+        let moved = if next - usual > PAUSE { early(END_EARLY_BEFORE_PAUSE) } else { usual };
         *end = if next - moved < NO_BREAK { next } else { quiet(*start, moved, next).unwrap_or(moved).min(next) }
             .max(*start);
         next = *start;
@@ -176,10 +182,10 @@ mod tests {
     #[test]
     fn corrected_words_do_not_overlap() {
         let mut words = [said(0.02, 0.2), said(0.2, 0.4), Found::NotSaid, said(1.0, 1.2)];
-        correct(&mut words, 1.25, Kind::Wav2Vec2, |_, _, _| None);
+        correct(&mut words, 1.25, |_, _, _| None);
         let round = |time: f32| (time * 1000.0).round();
         let times: Vec<_> = place(&words, &[1; 4], 1.25).iter().map(|word| (round(word.0), round(word.1))).collect();
-        assert_eq!(times, [(0.0, 152.0), (152.0, 490.0), (490.0, 490.0), (952.0, 1250.0)]);
+        assert_eq!(times, [(0.0, 157.0), (157.0, 552.0), (552.0, 552.0), (957.0, 1250.0)]);
     }
 
     #[test]
@@ -211,7 +217,7 @@ mod tests {
 
     #[test]
     fn an_empty_recording_is_an_error() {
-        let emissions = Emissions::from_bytes(Kind::Wav2Vec2, Vec::new()).unwrap();
+        let emissions = Emissions::from_bytes(Vec::new()).unwrap();
         assert!(matches!(align(&emissions, "Some text", &AlignOptions::default()), Err(Error::TooShort)));
     }
 }

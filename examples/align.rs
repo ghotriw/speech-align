@@ -2,7 +2,7 @@
 //!
 //! Prints start, end, score, word and, unless it is aligned, its status. WINDOW, CONTEXT and THREADS change the options.
 
-use speech_align::{AlignOptions, FileAudio, Model, ModelOptions, Status, align};
+use speech_align::{AlignOptions, Emissions, FileAudio, Model, ModelOptions, Status, align};
 use std::time::Instant;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -32,7 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         println!("{:.2}\t{:.2}\t{:.2}\t{}{status}", word.start, word.end, word.score, word.text);
     }
-    let seconds = emissions.frames() as f32 * emissions.kind().frame_seconds();
+    let seconds = emissions.frames() as f32 * Emissions::FRAME_SECONDS;
     eprintln!(
         "{seconds:.0} s of sound, {} words; load {:.2} s, model {:.2} s ({:.0}x), alignment {:.3} s",
         words.len(),

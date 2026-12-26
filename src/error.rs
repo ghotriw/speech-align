@@ -21,9 +21,9 @@ pub enum Error {
     Model(#[source] Source),
     /// This build of the crate cannot run such a model: Core ML models (`.mlmodelc`) need an Apple system and the
     /// feature `core-ml`, all others the feature `onnx`.
-    #[error("this build cannot run a model of this kind")]
+    #[error("this build cannot run a model of this format")]
     Unsupported,
-    /// The model gives something else than the model of this kind should.
+    /// It is not the model this crate knows.
     #[error("the model does not give the probabilities of {expected} symbols")]
     WrongModel {
         /// How many symbols a frame the model should tell apart.
@@ -36,7 +36,7 @@ pub enum Error {
     #[error("the option `{0}` is out of range")]
     InvalidOption(&'static str),
     /// The bytes are not those of [`Emissions::bytes`](crate::Emissions::bytes).
-    #[error("the saved emissions are damaged or of another kind")]
+    #[error("the saved emissions are damaged or of another version")]
     InvalidEmissions,
     /// The text has no words the model can read.
     #[error("the text has no words the model can read")]

@@ -1,7 +1,7 @@
-//! cargo run --release -p accuracy --bin mismatch -- conformer corpus/s0901b corpus/s1001b ...
+//! cargo run --release -p accuracy --bin mismatch -- corpus/s0901b corpus/s1001b ...
 //!
-//! What happens when the text and the recording differ, with `wav2vec2` or `conformer`. Words are taken out of recordings of the Buckeye Corpus, or out
-//! of their texts, by cutting what `emissions` saved. SKIP and SYMBOL change the cost of a skip (SKIP=inf
+//! What happens when the text and the recording differ. Words are taken out of recordings of the Buckeye Corpus, or out of their
+//! texts, by cutting what `emissions` saved. SKIP and SYMBOL change the cost of a skip (SKIP=inf
 //! looks for every word), ROUNDS the number of random places.
 //!
 //! Printed for every kind of difference, over all recordings:
@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Mutex;
 
-use speech_align::{AlignOptions, Emissions, Kind, Status, align};
+use speech_align::{AlignOptions, Emissions, Status, align};
 
 /// A word with its piece of the recording, which lasts until the next word.
 #[derive(Clone)]
@@ -34,11 +34,11 @@ struct Recording {
     words: Vec<Word>,
 }
 
-fn load(kind: Kind, source: usize, folder: &Path) -> Recording {
+fn load(source: usize, folder: &Path) -> Recording {
     let name = folder.file_name().expect("folder").to_string_lossy();
-    let bytes = std::fs::read(format!(".tmp/emissions/{name}.{kind:?}")).expect("run `emissions` first");
-    let emissions = Emissions::from_bytes(kind, bytes).expect("saved by this version");
-    let (total, frame) = (emissions.frames(), kind.frame_seconds());
+    let bytes = std::fs::read(format!(".tmp/emissions/{name}")).expect("run `emissions` first");
+    let emissions = Emissions::from_bytes(bytes).expect("saved by this version");
+    let (total, frame) = (emissions.frames(), Emissions::FRAME_SECONDS);
     let truth = accuracy::read(folder, f32::MAX, false).1;
     let first = |start: f32| ((start / frame) as usize).min(total);
     let word = |(index, word): (usize, &accuracy::TrueWord)| {
@@ -170,11 +170,10 @@ struct Counts {
 }
 
 fn measure(recordings: &[Recording], words: &[Word], options: &AlignOptions, counts: &mut Counts) {
-    let kind = recordings[0].emissions.kind();
-    let row = kind.frame_bytes();
+    let row = Emissions::FRAME_BYTES;
     let (mut bytes, mut text, mut truth) = (Vec::new(), String::new(), Vec::new());
     for word in words {
-        let start = (bytes.len() / row) as f32 * kind.frame_seconds() + word.delay;
+        let start = (bytes.len() / row) as f32 * Emissions::FRAME_SECONDS + word.delay;
         if word.said {
             let Range { start, end } = word.frames;
             bytes.extend_from_slice(&recordings[word.source].emissions.bytes()[start * row..end * row]);
@@ -185,7 +184,7 @@ fn measure(recordings: &[Recording], words: &[Word], options: &AlignOptions, cou
             text.push(' ');
         }
     }
-    let Ok(aligned) = align(&Emissions::from_bytes(kind, bytes).expect("whole frames"), &text, options) else {
+    let Ok(aligned) = align(&Emissions::from_bytes(bytes).expect("whole frames"), &text, options) else {
         counts.failed += 1;
         return;
     };
@@ -209,18 +208,17 @@ fn measure(recordings: &[Recording], words: &[Word], options: &AlignOptions, cou
 fn main() {
     let number = |name: &str| std::env::var(name).ok().and_then(|value| value.parse::<f32>().ok());
     let usual = AlignOptions::default();
-    let options = AlignOptions { skip_penalty: number("SKIP"), skip_symbol_penalty: number("SYMBOL"), ..usual };
-    let rounds = number("ROUNDS").unwrap_or(3.0) as usize;
-    let mut arguments = std::env::args().skip(1);
-    let kind = match arguments.next().as_deref() {
-        Some("wav2vec2") => Kind::Wav2Vec2,
-        Some("conformer") => Kind::Conformer,
-        _ => panic!("the model comes first: wav2vec2 or conformer"),
+    let options = AlignOptions {
+        skip_penalty: number("SKIP").unwrap_or(usual.skip_penalty),
+        skip_symbol_penalty: number("SYMBOL").unwrap_or(usual.skip_symbol_penalty),
+        ..usual
     };
+    let rounds = number("ROUNDS").unwrap_or(3.0) as usize;
+    let arguments = std::env::args().skip(1);
     let folders: Vec<String> = arguments.collect();
     let mut recordings: Vec<Recording> = Vec::new();
     for folder in &folders {
-        let recording = load(kind, recordings.len(), Path::new(folder));
+        let recording = load(recordings.len(), Path::new(folder));
         // 300 words are taken out of some.
         if recording.words.len() >= 500 {
             recordings.push(recording);
@@ -254,7 +252,7 @@ fn main() {
             });
         }
     });
-    println!("{} recordings, {kind:?}", recordings.len());
+    println!("{} recordings", recordings.len());
     println!(
         "{:36} {:>7} {:>7} {:>7} {:>7} {:>9} | {:>7} {:>7} {:>7} {:>6}",
         "", "said", "skipped", ">200 ms", ">500 ms", "or skipped", "unsaid", "found", "precise", "failed"

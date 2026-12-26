@@ -1,9 +1,11 @@
-//! Finds the most probable way to say the text in the probabilities of the letters.
+//! Finds the most probable way to say the text in the probabilities of the parts of words.
 
 use std::collections::HashMap;
 use std::ops::Range;
 
+use crate::model::BLANK;
 use crate::text::Word;
+use crate::vocabulary::VOCABULARY;
 use crate::{Emissions, Error};
 
 /// How a text is looked for in what the model heard. The defaults were measured; there is seldom a reason to change them.
@@ -11,13 +13,12 @@ use crate::{Emissions, Error};
 pub struct AlignOptions {
     /// Seconds around the place where a word was heard in which it is looked for.
     pub search: f32,
-    /// Between words any sound may stand at this cost a frame: music, or speech the text does not have. None: what
-    /// suits the model.
-    pub other_sound_penalty: Option<f32>,
+    /// Between words any sound may stand at this cost a frame: music, or speech the text does not have.
+    pub other_sound_penalty: f32,
     /// What it costs to take a passage of the text as not said, whatever its length. Infinity looks for every word.
-    pub skip_penalty: Option<f32>,
-    /// What it costs besides for every symbol of the passage: a letter or a part of a word.
-    pub skip_symbol_penalty: Option<f32>,
+    pub skip_penalty: f32,
+    /// What it costs besides for every symbol of the passage, a part of a word.
+    pub skip_symbol_penalty: f32,
 }
 
 impl AlignOptions {
@@ -30,7 +31,7 @@ impl AlignOptions {
             ("skip_penalty", self.skip_penalty),
             ("skip_symbol_penalty", self.skip_symbol_penalty),
         ] {
-            if cost.is_some_and(|cost| cost.is_nan() || cost < 0.0) {
+            if cost.is_nan() || cost < 0.0 {
                 return Err(Error::InvalidOption(name));
             }
         }
@@ -40,7 +41,7 @@ impl AlignOptions {
 
 impl Default for AlignOptions {
     fn default() -> Self {
-        Self { search: 5.0, other_sound_penalty: None, skip_penalty: None, skip_symbol_penalty: None }
+        Self { search: 5.0, other_sound_penalty: 3.0, skip_penalty: 10.0, skip_symbol_penalty: 8.0 }
     }
 }
 
@@ -78,18 +79,15 @@ pub(crate) fn align(emissions: &Emissions, words: &[Word], options: &AlignOption
     if frames == 0 {
         return Err(Error::TooShort);
     }
-    let profile = emissions.kind().profile();
-    let vocabulary = (profile.vocabulary)();
-    let seconds = emissions.kind().frame_seconds();
-    let skip_symbol = f64::from(options.skip_symbol_penalty.unwrap_or(profile.skip_symbol_penalty));
-    // Every spoken word is its symbols, and a word end if the model has one, with blanks in between.
+    let seconds = Emissions::FRAME_SECONDS;
+    // Every spoken word is its symbols with blanks in between.
     let mut states = vec![State::Between];
     let mut costs = Vec::new(); // of taking each readable word as not said
     let mut spoken = Vec::new(); // the word and the state of the first letter
     for (index, word) in words.iter().enumerate() {
         let mut symbols = 0;
         for (place, letters) in word.spoken.iter().enumerate() {
-            let piece = vocabulary.spell(letters);
+            let piece = VOCABULARY.spell(letters);
             if piece.is_empty() {
                 continue;
             }
@@ -98,28 +96,24 @@ pub(crate) fn align(emissions: &Emissions, words: &[Word], options: &AlignOption
             let after = if place + 1 < word.spoken.len() { State::Blank } else { State::Between };
             let first = states.len();
             states.extend(piece.iter().flat_map(|&symbol| [State::Symbol(symbol), State::Blank]));
-            if let Some(end) = vocabulary.word_end() {
-                states.extend([State::Symbol(end), State::Blank]);
-            }
             *states.last_mut().expect("symbols") = after;
             spoken.push((index, first, piece, letters.to_ascii_lowercase()));
         }
         if symbols > 0 {
-            costs.push(skip_symbol * symbols as f64);
+            costs.push(f64::from(options.skip_symbol_penalty) * symbols as f64);
         }
     }
     if spoken.is_empty() {
         return Err(Error::NoWords);
     }
-    let other_sound = options.other_sound_penalty.unwrap_or(profile.other_sound_penalty);
     let best = emissions.best().enumerate();
     let between: Vec<f32> =
-        best.map(|(frame, (_, best))| emissions.get(frame, profile.blank).max(best - other_sound)).collect();
+        best.map(|(frame, (_, best))| emissions.get(frame, BLANK).max(best - options.other_sound_penalty)).collect();
 
     let said: Vec<&str> = spoken.iter().map(|(.., letters)| letters.as_str()).collect();
     let places: Vec<(usize, usize)> =
         matches(&said, &heard(emissions)).into_iter().map(|(word, frame)| (spoken[word].1, frame)).collect();
-    let skips = Skips { start: f64::from(options.skip_penalty.unwrap_or(profile.skip_penalty)), words: costs };
+    let skips = Skips { start: f64::from(options.skip_penalty), words: costs };
     // The words may not fit between two heard ones when none can be skipped: look further then.
     let mut search = ((options.search / seconds) as usize).max(1);
     let path = loop {
@@ -152,7 +146,7 @@ pub(crate) fn align(emissions: &Emissions, words: &[Word], options: &AlignOption
             }
         }
         let time = |frame: usize| frame as f32 * seconds;
-        let last_letters = vocabulary.letters(piece[piece.len() - 1]);
+        let last_letters = VOCABULARY.hear(piece[piece.len() - 1]).1.len();
         let (start, end, score) = (time(path[first].start), time(path[last].end), (sum / count as f32).exp());
         result[index] = match result[index] {
             Found::Said { start, score: worst, .. } => {
@@ -166,19 +160,17 @@ pub(crate) fn align(emissions: &Emissions, words: &[Word], options: &AlignOption
 
 /// The words the model hears by itself, in small letters, and their first frames.
 fn heard(emissions: &Emissions) -> Vec<(String, usize)> {
-    let profile = emissions.kind().profile();
-    let vocabulary = (profile.vocabulary)();
-    let (mut result, mut word, mut start, mut previous) = (Vec::new(), String::new(), 0, profile.blank);
+    let (mut result, mut word, mut start, mut previous) = (Vec::new(), String::new(), 0, BLANK);
     for (frame, (best, _)) in emissions.best().enumerate() {
-        if best != previous && best != profile.blank {
-            let symbol = vocabulary.hear(best);
-            if (symbol.starts_word || symbol.ends_word) && !word.is_empty() {
+        if best != previous && best != BLANK {
+            let (starts_word, letters) = VOCABULARY.hear(best);
+            if starts_word && !word.is_empty() {
                 result.push((std::mem::take(&mut word), start));
             }
             if word.is_empty() {
                 start = frame;
             }
-            word.push_str(&symbol.letters.to_ascii_lowercase());
+            word.push_str(letters);
         }
         previous = best;
     }
@@ -307,7 +299,6 @@ fn viterbi(
     limits: &[(usize, usize)],
     skips: &Skips,
 ) -> Option<Vec<Range<usize>>> {
-    let blank = emissions.kind().profile().blank;
     let mut moves = Moves::default();
     let mut starts = Vec::with_capacity(states.len());
     let (mut before, mut last, mut current) = (Column::default(), Column::default(), Column::default());
@@ -361,7 +352,7 @@ fn viterbi(
             }
             score += f64::from(match state {
                 State::Between => between[frame],
-                State::Blank => emissions.get(frame, blank),
+                State::Blank => emissions.get(frame, BLANK),
                 State::Symbol(symbol) => emissions.get(frame, symbol),
             });
             if after_word && skipped.get(frame) > score {
@@ -413,86 +404,85 @@ fn viterbi(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Kind;
     use crate::text;
 
-    const FRAME: f32 = 0.02;
-
-    /// One symbol of wav2vec2 a frame: `-` is a blank, `|` ends a word.
-    fn sound(said: &str) -> Emissions {
-        let vocabulary = (Kind::Wav2Vec2.profile().vocabulary)();
-        let mut emissions = Emissions::from_bytes(Kind::Wav2Vec2, Vec::new()).unwrap();
-        for letter in said.chars() {
-            let mut row = [-8.0; 32];
-            row[match letter {
-                '-' => 0,
-                '|' => 4,
-                _ => vocabulary.spell(&letter.to_string())[0],
-            }] = 0.0;
-            emissions.push(&row, &[0.0; 320]).unwrap();
-        }
-        emissions
-    }
-
-    #[test]
-    fn finds_words_made_of_parts() {
-        // The Conformer: a frame for every part, without a word end.
-        let vocabulary = (Kind::Conformer.profile().vocabulary)();
-        let mut emissions = Emissions::from_bytes(Kind::Conformer, Vec::new()).unwrap();
-        let mut starts = Vec::new();
-        for word in ["", "remember", "these", "", "real", "conversations"] {
-            starts.push(emissions.frames());
-            for symbol in vocabulary.spell(word).into_iter().chain([1024]) {
-                let mut row = [-15.0; 1025];
+    /// A sound with these words, a frame for every part of them, and their first frames and those after the last. `-` is
+    /// a frame of blank, `=` one more of the symbol before.
+    fn sound(said: &str) -> (Emissions, Vec<(usize, usize)>) {
+        let mut emissions = Emissions::from_bytes(Vec::new()).unwrap();
+        let (mut words, mut last) = (Vec::<(usize, usize)>::new(), BLANK);
+        for token in said.split_whitespace() {
+            let symbols = match token {
+                "-" => vec![BLANK],
+                "=" => vec![last],
+                word => VOCABULARY.spell(word),
+            };
+            let first = emissions.frames();
+            for symbol in symbols {
+                let mut row = [-15.0; BLANK + 1];
                 row[symbol] = 0.0;
                 emissions.push(&row, &[0.0; 640]).unwrap();
+                last = symbol;
+            }
+            match token {
+                "-" => (),
+                "=" => words.last_mut().expect("a word").1 = emissions.frames(),
+                _ => words.push((first, emissions.frames())),
             }
         }
-        let text = "Remember these nobody reads this extraordinary passage real conversations";
-        let found = align(&emissions, &text::words(text), &AlignOptions::default()).unwrap();
-        let start = |found: &Found| match found {
-            Found::Said { start, .. } => Some((start / 0.04).round() as usize),
-            _ => None,
-        };
-        let expected =
-            [Some(starts[1]), Some(starts[2]), None, None, None, None, None, Some(starts[4]), Some(starts[5])];
-        assert_eq!(found.iter().map(start).collect::<Vec<_>>(), expected);
+        (emissions, words)
     }
 
-    fn frames(said: &str, text: &str) -> Vec<(usize, usize)> {
-        let times = align(&sound(said), &text::words(text), &AlignOptions::default()).unwrap();
-        let frame = |time: f32| (time / FRAME).round() as usize;
+    /// The frames of every word, if it is said.
+    fn frames(emissions: &Emissions, text: &str, options: &AlignOptions) -> Vec<Option<(usize, usize)>> {
+        let frame = |time: f32| (time / Emissions::FRAME_SECONDS).round() as usize;
         let said = |found| match found {
             Found::Said { start, end, .. } => Some((frame(start), frame(end))),
             _ => None,
         };
-        times.into_iter().filter_map(said).collect()
+        align(emissions, &text::words(text), options).unwrap().into_iter().map(said).collect()
+    }
+
+    /// Every word of the text is found where the sound has the words at these places.
+    fn assert_found(said: &str, text: &str, places: &[Option<usize>]) {
+        let (emissions, words) = sound(said);
+        let expected: Vec<_> = places.iter().map(|place| place.map(|place| words[place])).collect();
+        assert_eq!(frames(&emissions, text, &AlignOptions::default()), expected, "{text}");
     }
 
     #[test]
     fn finds_words_and_pauses() {
-        assert_eq!(frames("--HHI-|-----AL-L--|--", "Hi, all!"), [(2, 5), (12, 16)]);
+        assert_found("- - hi = = - - - - all = = - -", "Hi, all!", &[Some(0), Some(1)]);
+        assert_found("conversations", "Conversations", &[Some(0)]);
     }
 
     #[test]
     fn leaves_out_other_speech() {
-        let said = "NOISE|FROM|A|RADIO|--ONE|TWO|MORE|NOISE|HERE|THRE-E|FOUR|--AND|MUSIC|AFTER|";
-        assert_eq!(frames(said, "one two three four"), [(21, 24), (25, 28), (45, 51), (52, 56)]);
+        let said = "noise from a radio - - one two more noise here three = four - - and music after";
+        assert_found(said, "one two three four", &[Some(4), Some(5), Some(9), Some(10)]);
+    }
+
+    #[test]
+    fn finds_an_unsaid_passage() {
+        assert_found(
+            "- remember these - real - conversations -",
+            "Remember these nobody reads this extraordinary passage real conversations",
+            &[Some(0), Some(1), None, None, None, None, None, Some(2), Some(3)],
+        );
     }
 
     #[test]
     fn repeats_do_not_mislead() {
-        // The same words again and again, and one passage that is not said at all.
-        let text = "la la la la one two three la la la la";
-        let said = "LA|LA|LA|LA|ONE|TWO|THRE-E|LA|LA|LA|LA|";
-        let starts: Vec<usize> = frames(said, text).iter().map(|word| word.0).collect();
-        assert_eq!(starts, [0, 3, 6, 9, 12, 16, 20, 27, 30, 33, 36]);
+        // The same words again and again.
+        let said = "la - la - la - la - one two three - la - la - la - la";
+        let places: Vec<_> = (0..11).map(Some).collect();
+        assert_found(said, "la la la la one two three la la la la", &places);
     }
 
     /// The words of the text that were found.
-    fn said(sound: &Emissions, text: &str, options: &AlignOptions) -> String {
+    fn said(emissions: &Emissions, text: &str) -> String {
         let words = text::words(text);
-        let found = align(sound, &words, options).unwrap();
+        let found = align(emissions, &words, &AlignOptions::default()).unwrap();
         let said = words.iter().zip(found).filter(|(_, found)| matches!(found, Found::Said { .. }));
         said.map(|(word, _)| &text[word.range.clone()]).collect::<Vec<_>>().join(" ")
     }
@@ -500,53 +490,50 @@ mod tests {
     #[test]
     fn leaves_out_text_that_is_not_said() {
         let unsaid = "a passage nobody reads ".repeat(20);
-        let options = AlignOptions::default();
-        let sound = sound("-ONE|TWO|THRE-E|FOUR|---FIVE|SIX|SEVEN|EIGHT|");
+        let (sound, _) = sound("- one two three four - - - five six seven eight");
         let all = "one two three four five six seven eight";
-        assert_eq!(said(&sound, all, &options), all);
+        assert_eq!(said(&sound, all), all);
         for (before, after) in all.match_indices(' ').map(|(place, _)| all.split_at(place)) {
-            assert_eq!(said(&sound, &format!("{before} {unsaid}{after}"), &options), all);
+            assert_eq!(said(&sound, &format!("{before} {unsaid}{after}")), all);
         }
-        assert_eq!(said(&sound, &format!("{unsaid}{all}"), &options), all);
-        assert_eq!(said(&sound, &format!("{all} {unsaid}"), &options), all);
-        assert_eq!(
-            said(&sound, &format!("{unsaid}one two three {unsaid}four five six {unsaid}seven eight"), &options),
-            all
-        );
+        assert_eq!(said(&sound, &format!("{unsaid}{all}")), all);
+        assert_eq!(said(&sound, &format!("{all} {unsaid}")), all);
+        assert_eq!(said(&sound, &format!("{unsaid}one two three {unsaid}four five six {unsaid}seven eight")), all);
     }
 
     #[test]
     fn text_of_another_recording_is_not_said() {
-        assert_eq!(said(&sound("---ONE|TWO|--"), "quick brown foxes jumping everywhere", &AlignOptions::default()), "");
+        assert_eq!(said(&sound("- - - one two - -").0, "quick brown foxes jumping everywhere"), "");
     }
 
     #[test]
     fn senseless_options_are_refused() {
         let words = text::words("one");
-        let check = |options| align(&sound("-ONE|"), &words, &options);
+        let check = |options| align(&sound("- one -").0, &words, &options);
         let search = AlignOptions { search: f32::NAN, ..Default::default() };
         assert!(matches!(check(search), Err(Error::InvalidOption("search"))));
-        let penalty = AlignOptions { skip_penalty: Some(-1.0), ..Default::default() };
+        let penalty = AlignOptions { skip_penalty: -1.0, ..Default::default() };
         assert!(matches!(check(penalty), Err(Error::InvalidOption("skip_penalty"))));
     }
 
     #[test]
     fn refuses_what_cannot_fit() {
         let words = text::words("many more words than sound");
-        let options = AlignOptions { skip_penalty: Some(f32::INFINITY), ..Default::default() };
-        assert!(matches!(align(&sound("-A-"), &words, &options), Err(Error::TooShort)));
-        assert!(matches!(align(&sound(""), &words, &AlignOptions::default()), Err(Error::TooShort)));
-        assert!(matches!(align(&sound("-A-"), &[], &AlignOptions::default()), Err(Error::NoWords)));
+        let options = AlignOptions { skip_penalty: f32::INFINITY, ..Default::default() };
+        assert!(matches!(align(&sound("- a -").0, &words, &options), Err(Error::TooShort)));
+        assert!(matches!(align(&sound("").0, &words, &AlignOptions::default()), Err(Error::TooShort)));
+        assert!(matches!(align(&sound("- a -").0, &[], &AlignOptions::default()), Err(Error::NoWords)));
     }
 
     #[test]
     fn search_widens_when_every_word_is_looked_for() {
-        // 36 unsaid letters between two heard passages need more frames than a search of one frame gives.
-        let sound = sound(&format!("ONE|TWO|THRE-E|{}SIX|SEVEN|EIGHT|", "-".repeat(60)));
+        // The unsaid words between two heard passages need more frames than a search of one frame gives.
+        let (sound, places) = sound(&format!("one two three {} six seven eight", "- ".repeat(60)));
         let text = format!("one two three {} six seven eight", "unsaid ".repeat(6));
-        let options = AlignOptions { search: FRAME, skip_penalty: Some(f32::INFINITY), ..Default::default() };
-        let words = align(&sound, &text::words(&text), &options).unwrap();
-        assert_eq!(words.len(), 12);
-        assert!(matches!(words[11], Found::Said { start, .. } if (start / FRAME).round() == 85.0));
+        let options =
+            AlignOptions { search: Emissions::FRAME_SECONDS, skip_penalty: f32::INFINITY, ..Default::default() };
+        let found = frames(&sound, &text, &options);
+        assert_eq!(found.len(), 12);
+        assert_eq!(found[11], Some(places[5]));
     }
 }

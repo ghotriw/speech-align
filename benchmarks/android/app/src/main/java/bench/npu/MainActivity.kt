@@ -167,7 +167,6 @@ class MainActivity : Activity() {
             if (result.has("loadAgain")) append(", again ${number("loadAgain", 1)} s")
             append("\nmemory     ${result.optInt("memory")} MB\nran on     ${result.optString("where")}\n")
             if (result.optInt("notNumbers") > 0) append("NOT NUMBERS in ${result.optInt("notNumbers")} frames\n")
-            if (result.has("heard")) append("heard      ${result.optString("heard")}\n")
         }
         for (name in listOf("error", "failures", "log")) {
             if (result.optString(name).isNotBlank()) append("$name: ${result.optString(name)}\n")

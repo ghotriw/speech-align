@@ -12,8 +12,10 @@ const EMPHASIS: f32 = 0.5;
 /// Steps of a byte in a decibel.
 const FINENESS: f32 = 2.0;
 
-/// The end is looked for from this many steps before the one the model gives.
+/// Where the end is looked for, in steps before and after the one the model gives. More after it finds the ends of long
+/// sounds, but also takes a breath after the word for a part of it.
 const BEFORE: usize = 5;
+const AFTER: usize = 40;
 /// The pause is judged by this many steps after that at most.
 const PAUSE: usize = 300;
 /// Quiet steps in a row that end a word.
@@ -52,7 +54,7 @@ pub(crate) fn end(emissions: &Emissions, start: f32, guess: f32, next: f32) -> O
     }
     let quiet = |at: usize| levels[at] <= (word + pause) / 2.0;
     let from = guess.saturating_sub(BEFORE);
-    let until = (guess + emissions.kind().profile().quiet_within).min(levels.len());
+    let until = (guess + AFTER).min(levels.len());
     let mut end = (from..until.saturating_sub(QUIET - 1)).find(|&at| (at..at + QUIET).all(quiet))?;
     if end == from {
         // It was quiet before.
@@ -73,14 +75,13 @@ fn part(values: &[f32], share: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Kind;
 
-    /// Sound of these volumes, a frame of 20 ms each.
+    /// Sound of these volumes, a frame of 40 ms each.
     fn sound(volumes: impl IntoIterator<Item = f32>) -> Emissions {
-        let mut emissions = Emissions::from_bytes(Kind::Wav2Vec2, Vec::new()).unwrap();
+        let mut emissions = Emissions::from_bytes(Vec::new()).unwrap();
         for volume in volumes {
-            let sound: Vec<f32> = (0..320).map(|at| volume * (at as f32 * 0.3).sin()).collect();
-            emissions.push(&[0.0; 32], &sound).unwrap();
+            let sound: Vec<f32> = (0..640).map(|at| volume * (at as f32 * 0.3).sin()).collect();
+            emissions.push(&[0.0; 1025], &sound).unwrap();
         }
         emissions
     }
@@ -96,9 +97,9 @@ mod tests {
     #[test]
     fn finds_where_it_becomes_quiet() {
         // The word is said from 0.2 to 1 s, and the next one starts at 2 s.
-        let word = |frame: usize| if (10..50).contains(&frame) || frame >= 100 { 0.3 } else { 0.001 };
-        let emissions = sound((0..150).map(word));
-        for guess in [0.88, 0.95, 1.0, 1.04, 1.3] {
+        let word = |frame: usize| if (5..25).contains(&frame) || frame >= 50 { 0.3 } else { 0.001 };
+        let emissions = sound((0..75).map(word));
+        for guess in [0.8, 0.95, 1.0, 1.04, 1.3] {
             let end = end(&emissions, 0.2, guess, 2.0).unwrap();
             assert!((end - 1.0).abs() < 0.03, "{end} for {guess}");
         }
@@ -108,8 +109,8 @@ mod tests {
 
     #[test]
     fn stays_inside_the_recording() {
-        // Quiet comes only in the last step, so every search goes to the end.
-        let emissions = sound((0..20).map(|frame| if frame < 19 { 0.3 } else { 0.001 }));
+        // Quiet comes only in the last frame, so every search goes to the end.
+        let emissions = sound((0..10).map(|frame| if frame < 9 { 0.3 } else { 0.001 }));
         let times = || (0..=45).map(|step| step as f32 / 100.0);
         for (start, guess) in times().flat_map(|start| times().map(move |guess| (start, guess))) {
             for next in times() {
@@ -122,7 +123,7 @@ mod tests {
 
     #[test]
     fn noise_tells_nothing() {
-        let emissions = sound((0..100).map(|frame| if frame < 50 { 0.3 } else { 0.2 }));
+        let emissions = sound((0..50).map(|frame| if frame < 25 { 0.3 } else { 0.2 }));
         assert_eq!(end(&emissions, 0.2, 0.9, 2.0), None);
         assert_eq!(end(&emissions, 1.99, 2.0, 2.0), None);
         assert_eq!(end(&sound([]), 0.0, 0.0, 0.0), None);

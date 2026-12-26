@@ -45,17 +45,17 @@ Every word has a status: `Aligned`; `NotSpoken`, when the recording leaves it ou
 letters and its time is a guess between its neighbours. The recording may also say things the text does not have, such as
 an announcement, or have music.
 
-## Models
+## Model
 
-The library does not contain a model. It knows two:
+The library runs [stt_en_conformer_ctc_small](https://huggingface.co/nvidia/stt_en_conformer_ctc_small) by NVIDIA, under
+CC-BY-4.0, and does not contain it. An app that ships the model has to name NVIDIA.
 
-| | wav2vec2-base-960h | Conformer-CTC Small |
+| | Size | How to get it |
 |---|---|---|
-| Sizes | Core ML 180 MiB, ONNX 117 MiB | Core ML 26 MiB, ONNX 44 MiB |
-| An hour of sound on an iPhone 14 Pro | 30 s with Core ML | **11 s** with Core ML, 36 s with ONNX |
-| Better at | fewer small errors, over 0.1 s | fewer large errors at the start of a word, size, speed |
-| How to get it | `uv run tools/export_coreml.py models`, then `xcrun coremlcompiler compile models/wav2vec2.mlpackage models`. For ONNX `uv run tools/export_model.py models` | For ONNX the download above, SHA-256 `66cfde4ce0b6da9e1a4352e58f0c968f87da23070cf229c81ae0d520cddad2a2`. For Core ML `uv run tools/export_conformer.py models`, then `xcrun coremlcompiler compile models/conformer.mlpackage models` |
-| License | Apache-2.0 | CC-BY-4.0, NVIDIA |
+| Core ML, for iPhone and Mac | 26 MiB | `uv run tools/export_conformer.py models`, then `xcrun coremlcompiler compile models/conformer.mlpackage models` |
+| ONNX, for Android and any CPU | 44 MiB | The download above, SHA-256 `66cfde4ce0b6da9e1a4352e58f0c968f87da23070cf229c81ae0d520cddad2a2` |
+
+Both give the same times.
 
 ## Platforms
 
@@ -70,9 +70,9 @@ The library does not contain a model. It knows two:
 ## Limits
 
 - English only, and the text has to be known: it does not transcribe.
-- Single words that are not spoken are found less than half of the time. Longer passages are found nearly always.
-- An hour of sound takes 6 MB of memory with wav2vec2 and 92 MB with the Conformer, besides the model. Give a book
-  chapter by chapter.
+- Of single words that are not spoken only a fifth is found, of passages of five words 93 %, and longer ones nearly
+  always. The others get a time next to their neighbours.
+- An hour of sound takes 93 MB of memory besides the model. Give a book chapter by chapter.
 - There is no way yet to see the progress or to cancel.
 
 ## Installation
@@ -100,25 +100,25 @@ An app for iPhone that uses only Core ML does without ONNX Runtime:
 Conversational English with times made by hand, 25761 words of nine speakers, next to
 [swift-forced-alignment](https://github.com/ghotriw/swift-forced-alignment) with Apple's speech recognizer:
 
-| | Swift | wav2vec2 | Conformer |
-|---|---:|---:|---:|
-| Start of a word more than 0.2 s off | 8.7 % | 1.3 % | **0.4 %** |
-| Start more than 0.5 s off | 1.8 % | 0.5 % | **0.1 %** |
-| End more than 0.2 s off | 7.5 % | **1.1 %** | 2.7 % |
-| End before a pause more than 0.2 s off | 20 % | **2 %** | 11 % |
+| | Swift | speech-align |
+|---|---:|---:|
+| Start of a word more than 0.2 s off | 8.7 % | **0.4 %** |
+| Start more than 0.5 s off | 1.8 % | **0.1 %** |
+| End more than 0.2 s off | 7.5 % | **1.6 %** |
+| End before a pause more than 0.2 s off | 20 % | **7 %** |
 
 A chapter of 56 minutes:
 
 | | Time | Peak memory |
 |---|---:|---:|
-| iPhone 14 Pro, wav2vec2 with Core ML | 28 s | 87 MiB |
-| iPhone 14 Pro, Conformer | 34 s | 219 MiB |
-| Redmi 10C, Conformer | 230 s | 202 MiB |
+| iPhone 14 Pro, Core ML | 10 s | 103 MiB |
+| iPhone 14 Pro, ONNX | 33 s | 219 MiB |
+| Redmi 10C, a slow phone with Android | 230 s | 202 MiB |
 
 [The measurements](benchmarks/README.md) tell the rest, and [benchmarks/android](benchmarks/android) is an app that finds
 out what the NPU of an Android phone can do. If you have a recent one, its results are welcome.
 
 ## License
 
-[Apache-2.0](LICENSE), but for the word pieces of the Conformer, which are NVIDIA's under
+[Apache-2.0](LICENSE), but for the word pieces of the model, which are NVIDIA's under
 [CC-BY-4.0](LICENSES/CC-BY-4.0.txt). See [the third-party notices](THIRD_PARTY_NOTICES.md) for the models and libraries.

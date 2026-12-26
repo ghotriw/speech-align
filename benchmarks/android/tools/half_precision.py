@@ -2,12 +2,11 @@
 # requires-python = ">=3.11,<3.14"
 # dependencies = ["numpy", "onnx==1.20.1", "onnxruntime==1.24.3"]
 # ///
-"""What an NPU makes of a model: uv run tools/half_precision.py wav2vec2 (or conformer)
+"""What an NPU makes of a model: uv run tools/half_precision.py
 
 Runs the model one operation at a time and rounds every result to a 16-bit float, whose largest number is 65504. Prints
 how many symbols are still those of full precision, and which operations gave infinity or no number.
 """
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -15,9 +14,8 @@ import onnx
 import onnxruntime as ort
 from onnx import helper, numpy_helper
 
-kind = sys.argv[1]
 assets = Path(__file__).parent.parent / "app/src/main/assets"
-model = onnx.load(assets / f"{kind}-npu.onnx")
+model = onnx.load(assets / "conformer-npu.onnx")
 np.seterr(all="ignore")
 
 
@@ -25,9 +23,8 @@ def rounded(value):
     return value.astype(np.float16).astype(np.float32) if value.dtype == np.float32 else value
 
 
-sound = np.fromfile(assets / f"{kind}.input", "<f4")
-inputs = {"x": sound[None]} if kind == "wav2vec2" else {
-    "audio_signal": sound.reshape(1, 80, -1), "length": np.array([sound.size // 80])}
+sound = np.fromfile(assets / "conformer.input", "<f4")
+inputs = {"audio_signal": sound.reshape(1, 80, -1), "length": np.array([sound.size // 80])}
 values = {tensor.name: rounded(numpy_helper.to_array(tensor)) for tensor in model.graph.initializer}
 values |= {tensor.name: rounded(inputs[tensor.name]) for tensor in model.graph.input if tensor.name in inputs}
 uses = {}
@@ -59,5 +56,5 @@ for node in model.graph.node:
             values.pop(name, None)
 
 best = values[model.graph.output[0].name][0].argmax(1)
-expected = np.fromfile(assets / f"{kind}.expected", "<i2")
-print(f"{kind}: {100 * (best == expected).mean():.1f} % of the symbols are the same; overflows: {overflows or 'none'}")
+expected = np.fromfile(assets / "conformer.expected", "<i2")
+print(f"{100 * (best == expected).mean():.1f} % of the symbols are the same; overflows: {overflows or 'none'}")
