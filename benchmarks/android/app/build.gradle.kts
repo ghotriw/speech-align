@@ -9,8 +9,8 @@ android {
         applicationId = "io.github.ghotriw.speechalign.benchmark"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1"
+        versionCode = 3
+        versionName = "2.1"
         ndk { abiFilters += "arm64-v8a" }
     }
     // The NPU's own processor reads its libraries from files, not out of the APK.
@@ -30,7 +30,7 @@ dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0")
 }
 
-val models = listOf("wav2vec2-fp32.onnx", "wav2vec2-int8.onnx", "conformer-fp32.onnx", "conformer-int8.onnx")
+val models = listOf("wav2vec2-npu.onnx", "wav2vec2-int8.onnx", "conformer-npu.onnx", "conformer-int8.onnx")
 tasks.named("preBuild") {
     doFirst {
         val missing = models.filterNot { file("src/main/assets/$it").exists() }

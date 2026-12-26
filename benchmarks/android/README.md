@@ -22,8 +22,8 @@ The app needs about 1.5 GB of free space on the phone.
 ## Run
 
 1. Close other apps. Unplug the charger and let the phone cool down if it is warm.
-2. Open **NPU bench**, tap **Start**, and leave it open for about six minutes.
-3. Tap **Share results** and send the file, which has every measurement. The text on the screen is its summary.
+2. Open **NPU bench**, tap **Start**, and leave it open for about five minutes.
+3. Tap **Share** or **Save file** and send the file, which has every measurement. The text on the screen is its summary.
 
 Lines worth a look:
 
@@ -39,5 +39,6 @@ An error is a useful result too: please send it with everything below it.
 - [ONNX Runtime](https://onnxruntime.ai) 1.29 with Qualcomm's QNN 2.42, from Maven. Its statistics are switched off.
 - [wav2vec2-base-960h](https://huggingface.co/facebook/wav2vec2-base-960h), Apache-2.0, and
   [stt_en_conformer_ctc_small](https://huggingface.co/nvidia/stt_en_conformer_ctc_small), NVIDIA, CC-BY-4.0, both with
-  inputs of a fixed size. `tools/make_models.py` makes them.
+  inputs of a fixed size, and for the NPU without anything that is too long or too large for its 16-bit numbers.
+  `tools/make_models.py` makes them.
 - 7 s of a recording of [LibriSpeech](https://www.openslr.org/12), CC-BY-4.0.

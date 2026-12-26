@@ -30,14 +30,19 @@ class Worker : Service() {
         val started = File(filesDir, "${test.id}.started")
         // Android starts a service that crashed again; the crash is the result then.
         if (started.createNewFile()) thread(priority = Thread.MAX_PRIORITY) {
-            started.writeText("${Process.myPid()}")
+            runCatching { started.writeText("${Process.myPid()}") } // the disk may be full
             val result = JSONObject()
             try {
                 Run(this, test, result, intent).run()
             } catch (error: Throwable) {
                 result.put("error", "${error.javaClass.simpleName}: ${error.message}".take(1500)).put("log", ownLog())
             }
-            File(filesDir, "${test.id}.json").writeText(result.toString())
+            // Whole or not at all: without a result the test counts as crashed.
+            runCatching {
+                val part = File(filesDir, "${test.id}.json.part")
+                part.writeText(result.toString())
+                part.renameTo(File(filesDir, "${test.id}.json"))
+            }
             exitProcess(0)
         } else {
             exitProcess(0)
@@ -55,7 +60,7 @@ private const val KEPT_SECONDS = 5.0 // of the 7 s the model hears
 private const val WARM_UP = 3
 private const val MEASURED = 20
 private const val MEASURED_SECONDS = 20
-private const val LONG_SECONDS = 45 // the extra `seconds` changes it
+private const val LONG_SECONDS = 20 // the extra `seconds` changes it
 
 private class Run(private val context: Context, private val test: Test, private val result: JSONObject, private val asked: Intent) {
     private val environment = OrtEnvironment.getEnvironment()
@@ -81,7 +86,8 @@ private class Run(private val context: Context, private val test: Test, private 
         val median = times[times.size / 2]
         result.put("ms", median).put("ms90", times[times.size * 9 / 10]).put("speed", KEPT_SECONDS * 1000 / median)
         val same = symbols.indices.count { it < expected.size && symbols[it] == expected[it].toInt() }
-        result.put("same", 100.0 * same / expected.size)
+        result.put("same", 100.0 * same / expected.size).put("symbols", JSONArray(symbols.toList()))
+        result.put("notNumbers", symbols.count { it < 0 })
         if (test.kind == "wav2vec2") result.put("heard", letters(symbols))
         // Before the long run, which would fill the profile.
         if (result.optString("where") == "partly") result.put("where", providers(session))
@@ -105,42 +111,43 @@ private class Run(private val context: Context, private val test: Test, private 
                 headroom.put(power.getThermalHeadroom(0).toDouble().takeIf(Double::isFinite) ?: JSONObject.NULL)
             }
         }
-        fun speed(from: Long, to: Long): Double {
-            val inside = ends.filter { it in from..to }
-            return if (inside.size < 2) 0.0
-            else (inside.size - 1) * KEPT_SECONDS * 1000 / (inside.last() - inside.first()).coerceAtLeast(1)
-        }
-        result.put("speedAtFirst", speed(0, 15_000)).put("speedAtLast", speed(seconds * 1000 - 15_000L, Long.MAX_VALUE))
+        // Whole runs only: the one that crosses the end of the five seconds counts too, however slow the phone is.
+        fun speed(runs: List<Long>) = (runs.size - 1) * KEPT_SECONDS * 1000 / (runs.last() - runs.first()).coerceAtLeast(1)
+        val first = ends.indexOfFirst { it >= 5_000 }.let { if (it < 0) ends.lastIndex else it }
+        val last = ends.indexOfLast { it <= ends.last() - 5_000 }.coerceAtLeast(0)
+        result.put("speedAtFirst", speed(ends.subList(0, first + 1)))
+        result.put("speedAtLast", speed(ends.subList(last, ends.size)))
         result.put("ends", JSONArray(ends)).put("headroom", headroom)
         result.put("heat", "$before to ${power.currentThermalStatus}")
     }
 
-    private fun open(model: File): OrtSession = when (test.engine) {
-        Engine.CPU -> {
+    private fun open(model: File): OrtSession {
+        if (test.engine == Engine.CPU) {
             result.put("where", "CPU")
-            load("load", model) { setIntraOpNumThreads(4) }
+            return load("load", model) { setIntraOpNumThreads(4) }
         }
-        Engine.SNAPDRAGON_NPU -> {
-            // The chip is found by itself; the extras name another one, to try the compiler without it.
-            val chip = listOf("soc_model", "htp_arch").mapNotNull { name -> asked.getStringExtra(name)?.let { name to it } }
-            val libraries = context.applicationInfo.nativeLibraryDir
-            val npu = chip.toMap() + mapOf(
-                "backend_path" to "$libraries/libQnnHtp.so",
-                "htp_performance_mode" to "burst",
-                "enable_htp_fp16_precision" to "1",
-                "htp_graph_finalization_optimization_mode" to "3",
-            )
-            // The NPU looks for its part of the libraries in ADSP_LIBRARY_PATH. ONNX Runtime sets it; if that does not
-            // help, the app does.
-            runCatching { whole(model, npu) }.recoverCatching {
-                result.put("firstTry", it.message?.take(300))
-                Os.setenv("ADSP_LIBRARY_PATH", libraries, true)
-                whole(model, npu)
-            }.getOrElse {
-                result.put("notAll", it.message?.take(700)).put("log", ownLog()).put("where", "partly")
-                load("load", model) { addQnn(npu); profile() }
+        // The chip is found by itself; the extras name another one, to try the compiler without it.
+        val chip = listOf("soc_model", "htp_arch").mapNotNull { name -> asked.getStringExtra(name)?.let { name to it } }
+        // The NPU looks for its part of the libraries here. What ONNX Runtime sets by itself does not work.
+        val libraries = context.applicationInfo.nativeLibraryDir
+        Os.setenv("ADSP_LIBRARY_PATH", libraries, true)
+        fun npu(effort: String) = chip.toMap() + mapOf(
+            "backend_path" to "$libraries/libQnnHtp.so",
+            "htp_performance_mode" to "burst",
+            "enable_htp_fp16_precision" to "1",
+            // How hard the compiler tries. It may fail at one level and not at another.
+            "htp_graph_finalization_optimization_mode" to effort,
+        )
+        val failures = JSONArray()
+        for (effort in listOf("3", "1")) {
+            try {
+                return whole(model, npu(effort)).also { result.put("effort", effort) }
+            } catch (error: Exception) {
+                result.put("failures", failures.put("effort $effort: ${error.message?.take(500)}"))
             }
         }
+        result.put("log", ownLog()).put("where", "partly")
+        return load("load", model) { addQnn(npu("1")); profile() }
     }
 
     /** All of the model on the NPU, or an error. Compiling it takes long, so the result is kept in a file. */

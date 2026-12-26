@@ -15,9 +15,9 @@ val isSnapdragon: Boolean
         Build.HARDWARE == "qcom"
 
 val tests = listOf(
-    Test("wav2vec2-npu", "wav2vec2, Snapdragon NPU", "wav2vec2-fp32", Engine.SNAPDRAGON_NPU),
+    Test("wav2vec2-npu", "wav2vec2, Snapdragon NPU", "wav2vec2-npu", Engine.SNAPDRAGON_NPU),
     Test("wav2vec2-cpu", "wav2vec2, CPU", "wav2vec2-int8", Engine.CPU),
-    Test("conformer-npu", "Conformer, Snapdragon NPU", "conformer-fp32", Engine.SNAPDRAGON_NPU),
+    Test("conformer-npu", "Conformer, Snapdragon NPU", "conformer-npu", Engine.SNAPDRAGON_NPU),
     Test("conformer-cpu", "Conformer, CPU", "conformer-int8", Engine.CPU),
 )
 

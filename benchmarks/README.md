@@ -149,6 +149,24 @@ the others, but 5 + 1 s for the Conformer in the last five rows.
 - [NGC's terms](https://developer.nvidia.com/legal/terms) allow use "for your use only" and forbid passing on or changing
   what has no licence of its own. The page of QuartzNet names none. Copies on Hugging Face say CC-BY-4.0 without a reason.
 
+### On the NPU of a Snapdragon
+
+HONOR 400 Pro, Snapdragon 8 Gen 3, with the first version of `benchmarks/android`. Speed of the model alone, 5 s of every
+7 s counted:
+
+| | Speed | Same symbols as on a computer |
+|---|---:|---:|
+| Conformer, NPU | 275x | 78.9 % |
+| Conformer INT8, CPU | 51x | 100 % |
+| wav2vec2 INT8, CPU | 10x | 96.3 % |
+| wav2vec2, NPU | the compiler refused it | |
+
+The NPU counts with 16-bit floats, which end at 65504. The Conformer spells out its layer norms, and nine of the 80
+squares inside go beyond that, up to 460 million. Rounding every step to 16 bits on a computer gives 81.7 %, nearly what
+the phone gave. The second version puts one operation for each norm and scales its input, which gives 100 % in the same
+calculation. Its wav2vec2 has its long convolutions cut into slices, as Qualcomm does for WavLM, and one product in the
+last layer scaled: 99 %. Neither has been on a phone yet.
+
 ### On phones with ONNX Runtime
 
 Release builds, 26 December 2026, a process for every run. The word times are those of the Mac, to one frame at most.

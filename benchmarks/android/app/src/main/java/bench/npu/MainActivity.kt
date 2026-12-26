@@ -3,6 +3,7 @@ package bench.npu
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -22,18 +23,20 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import org.json.JSONObject
 
-private const val TIME_LIMIT = 6 * 60 * 1000L
+private const val TIME_LIMIT = 8 * 60 * 1000L
 
 class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var output: TextView
     private lateinit var start: Button
-    private lateinit var share: Button
+    private lateinit var buttons: LinearLayout
     private val finished = StringBuilder()
     private val data = JSONObject()
     private var connection: ServiceConnection? = null
@@ -47,19 +50,25 @@ class MainActivity : Activity() {
             textSize = 12f
             setTextIsSelectable(true)
         }
-        start = Button(this).apply { text = "Start (about ${here.size + 2} minutes)"; setOnClickListener { begin() } }
-        share = Button(this).apply { text = "Share results"; visibility = View.GONE; setOnClickListener { share() } }
+        start = Button(this).apply { text = "Start (about ${here.size + 1} minutes)"; setOnClickListener { begin() } }
+        buttons = LinearLayout(this).apply {
+            visibility = View.GONE
+            for ((title, action) in listOf("Share" to ::share, "Save file" to ::save, "Copy text" to ::copy)) {
+                val button = Button(context).apply { text = title; setOnClickListener { action() } }
+                addView(button, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            }
+        }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val edge = (16 * resources.displayMetrics.density).toInt()
             setPadding(edge, edge, edge, edge)
             addView(start)
-            addView(share)
+            addView(buttons)
             addView(ScrollView(this@MainActivity).apply { addView(output) })
         }
         setContentView(FrameLayout(this).apply { fitsSystemWindows = true; addView(column) })
         output.text = "$device\n\nClose other apps, keep this one open, and unplug the charger if you can."
-        if (intent.getBooleanExtra("run", false)) begin()
+        if (intent.getBooleanExtra("run", false) && state == null) begin() else restore()
     }
 
     override fun onDestroy() {
@@ -76,7 +85,11 @@ class MainActivity : Activity() {
 
     private fun begin() {
         start.isEnabled = false
-        share.visibility = View.GONE
+        results.delete()
+        data.remove("text")
+        // Models a run left behind that did not finish, perhaps of an older version of the app.
+        filesDir.listFiles()?.filter { ".onnx" in it.name }?.forEach(File::delete)
+        buttons.visibility = View.GONE
         finished.clear().append(device).append("\n")
         val memory = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
         data.put("format", 1).put("app", packageManager.getPackageInfo(packageName, 0).versionName)
@@ -94,10 +107,12 @@ class MainActivity : Activity() {
             output.text = "$finished\nDone. Please share the results."
             Log.i("NpuBench", finished.toString())
             start.isEnabled = true
-            share.visibility = View.VISIBLE
+            buttons.visibility = View.VISIBLE
+            data.put("text", finished.toString())
+            store()?.let { output.append("\n\nThe results are not stored: $it. Use Copy text, or make room and use Save file.") }
             return
         }
-        output.text = "$finished\n${test.title}: running, up to 2 minutes…"
+        output.text = "$finished\n${test.title}: running, up to 8 minutes…"
         val (json, marker) = File(filesDir, "${test.id}.json") to File(filesDir, "${test.id}.started")
         json.delete()
         marker.delete()
@@ -108,7 +123,8 @@ class MainActivity : Activity() {
             main.removeCallbacksAndMessages(null)
             connection?.let(::unbindService)
             connection = null
-            val result = if (json.exists()) JSONObject(json.readText()) else JSONObject().put("error", crash)
+            val written = runCatching { JSONObject(json.readText()) }.getOrNull()
+            val result = written ?: JSONObject().put("error", crash)
                 .put("log", marker.takeIf { it.exists() }?.readText()?.toIntOrNull()?.let { ownLog(it) }.orEmpty())
             // The next test of the same model unpacks it again: all of them take more than a gigabyte.
             if (rest.drop(1).none { it.model == test.model }) {
@@ -120,7 +136,7 @@ class MainActivity : Activity() {
         }
         connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, binder: IBinder) = Unit
-            override fun onServiceDisconnected(name: ComponentName) = finish("the process crashed")
+            override fun onServiceDisconnected(name: ComponentName) = finish("the test crashed, or there is no room for its files")
         }
         bindService(Intent(this, Worker::class.java).putExtras(intent).putExtra("test", test.id), connection!!, Context.BIND_AUTO_CREATE)
         main.postDelayed({
@@ -136,27 +152,75 @@ class MainActivity : Activity() {
         if (test.engine == Engine.SNAPDRAGON_NPU && "NPU" !in where && "QNN" !in where) append("THE NPU WAS NOT USED\n")
         if (result.has("ms")) {
             append("speed      ${number("speed")}x (${number("ms", 1)} ms, 90%: ${number("ms90", 1)} ms)\n")
-            append("45 s long  ${number("speedAtFirst")}x at first, ${number("speedAtLast")}x at last, heat ${result.optString("heat")}\n")
+            append("long run   ${number("speedAtFirst")}x at first, ${number("speedAtLast")}x at last, heat ${result.optString("heat")}\n")
             append("same as computer ${number("same", 1)}%\n")
             append("load       ${number("load", 1)} s")
             if (result.has("loadAgain")) append(", again ${number("loadAgain", 1)} s")
             append("\nmemory     ${result.optInt("memory")} MB\nran on     ${result.optString("where")}\n")
+            if (result.optInt("notNumbers") > 0) append("NOT NUMBERS in ${result.optInt("notNumbers")} frames\n")
             if (result.has("heard")) append("heard      ${result.optString("heard")}\n")
         }
-        for (name in listOf("error", "firstTry", "notAll", "log")) {
+        for (name in listOf("error", "failures", "log")) {
             if (result.optString(name).isNotBlank()) append("$name: ${result.optString(name)}\n")
         }
     }
 
-    /** The page as text, and a file with every single measurement. */
+    /** The results of the last whole run. Android may end the app while another one is on the screen. */
+    private val results get() = File(File(filesDir, "results"), fileName)
+
+    /** Why it did not work, if so. */
+    private fun store(): String? = runCatching {
+        results.parentFile?.mkdirs()
+        val part = File(results.path + ".part")
+        part.writeText(data.toString(1))
+        if (!part.renameTo(results)) throw IOException("the file cannot be renamed")
+    }.exceptionOrNull()?.message
+
+    private fun restore() {
+        val text = runCatching { JSONObject(results.readText()).getString("text") }.getOrNull() ?: return
+        finished.clear().append(text)
+        output.text = "$finished\nThese are the results of the last run."
+        buttons.visibility = View.VISIBLE
+    }
+
+    private val fileName get() = "speech-align-${Build.MODEL.replace(Regex("\\W+"), "-")}.json"
+
+    /** A file with every single measurement. */
     private fun share() {
-        val folder = File(cacheDir, "results").apply { mkdirs() }
-        val file = File(folder, "speech-align-${Build.MODEL.replace(Regex("\\W+"), "-")}.json")
-        file.writeText(data.toString(1))
-        val uri = FileProvider.getUriForFile(this, "$packageName.results", file)
-        val send = Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM, uri)
-            .putExtra(Intent.EXTRA_TEXT, finished.toString()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (!results.exists() && store() != null) {
+            Toast.makeText(this, "There is no room for the file. Use Copy text.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val uri = FileProvider.getUriForFile(this, "$packageName.results", results)
+        // As a file of no special kind: some phones offer hardly any app for JSON.
+        val send = Intent(Intent.ACTION_SEND).setType("*/*").putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         send.clipData = ClipData.newRawUri("results", uri)
         startActivity(Intent.createChooser(send, null))
+    }
+
+    /** The same file, in a folder of the owner's choice. */
+    private fun save() {
+        val create = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/json").putExtra(Intent.EXTRA_TITLE, fileName)
+        startActivityForResult(create, 1)
+    }
+
+    @Deprecated("The replacement needs another library")
+    override fun onActivityResult(request: Int, answer: Int, intent: Intent?) {
+        val uri = intent?.data?.takeIf { answer == RESULT_OK } ?: return
+        val saved = runCatching {
+            if (!results.exists() && !data.has("text")) throw IOException("the results are gone")
+            val stream = contentResolver.openOutputStream(uri, "wt") ?: throw IOException("the folder cannot be written to")
+            stream.use { it.write(if (results.exists()) results.readBytes() else data.toString(1).toByteArray()) }
+        }
+        val message = saved.fold({ "Saved" }, { "Not saved: ${it.message}. Try another folder, or Share." })
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    /** What is on the screen. */
+    private fun copy() {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("NPU bench", finished))
+        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
     }
 }
