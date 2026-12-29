@@ -75,6 +75,9 @@ pub struct AlignedWord {
     pub end: f32,
     /// How well the sound fits the letters, from 0 to 1. Zero for a word that is not aligned.
     pub score: f32,
+    /// False for a word without Latin letters or digits: whether it is said is then a guess from the words around it,
+    /// also when it is [`Status::NotSpoken`].
+    pub is_readable: bool,
     /// How the time was found.
     pub status: Status,
 }
@@ -84,9 +87,9 @@ pub struct AlignedWord {
 pub enum Status {
     /// It was found in the sound.
     Aligned,
-    /// It has no letters the model knows, so its time is a guess between its neighbours.
+    /// It has no letters or digits the model can read, so its time is a guess between its neighbours.
     Estimated,
-    /// The recording does not say it.
+    /// The recording does not say it. Only a guess when [`AlignedWord::is_readable`] is false.
     NotSpoken,
 }
 
@@ -123,6 +126,7 @@ pub fn align(emissions: &Emissions, text: &str, options: &AlignOptions) -> Resul
     let times = place(&found, &letters, end);
     let word = |(word, (start, end, score, status)): (text::Word, _)| AlignedWord {
         text: text[word.range.clone()].to_string(),
+        is_readable: !word.spoken.is_empty(),
         range: word.range,
         start,
         end,

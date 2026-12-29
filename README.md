@@ -41,8 +41,9 @@ It prints the start, end and score of every word:
 ```
 
 Every word has a status: `Aligned`; `NotSpoken`, when the recording leaves it out; or `Estimated`, when it has no Latin
-letters and its time is a guess between its neighbours. The recording may also say things the text does not have, such as
-an announcement, or have music.
+letters or digits and its time is a guess between its neighbours. Among words that are not spoken such a word is
+`NotSpoken` too, though the model cannot tell: its `is_readable` is false, so leave it out when you count how much of the
+text was found. The recording may also say things the text does not have, such as an announcement, or have music.
 
 ## Model
 

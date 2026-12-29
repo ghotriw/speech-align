@@ -63,6 +63,17 @@ fn leaves_out_what_is_not_said() {
 
 #[test]
 #[ignore = "needs a model and examples/recording.wav"]
+fn tells_what_it_cannot_read_also_where_nothing_is_said() {
+    let unsaid = "Nobody in this recording Привет 東京 ever mentions seventeen purple elephants.";
+    let text = text().replace("to connect", &format!("{unsaid} to connect"));
+    let words = align_file(&mut model(), RECORDING, &text, &AlignOptions::default()).unwrap();
+    let unreadable: Vec<_> = words.iter().filter(|word| !word.is_readable).collect();
+    assert_eq!(unreadable.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(), ["Привет", "東京"]);
+    assert!(unreadable.iter().all(|word| word.status == Status::NotSpoken));
+}
+
+#[test]
+#[ignore = "needs a model and examples/recording.wav"]
 fn hears_nothing_in_silence() {
     let mut model = model();
     let emissions = model.emissions([Ok(vec![0.0; 160_000])]).unwrap();
