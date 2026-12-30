@@ -55,7 +55,11 @@ CC-BY-4.0, and does not contain it. An app that ships the model has to name NVID
 | Core ML, for iOS 18, macOS 15 and later | 26 MiB | [`conformer-ctc-small-en.mlpackage.zip`](https://github.com/ghotriw/speech-align/releases/download/models-1/conformer-ctc-small-en.mlpackage.zip), SHA-256 `ddb824c86611dfccf2bd079d14ed64da3c275c7d96db770277b78ab6f3bfba9d`. Xcode compiles it into your app; for the command line `xcrun coremlcompiler compile conformer-ctc-small-en.mlpackage models`. `tools/export_conformer.py` makes it |
 | ONNX, for Android and any CPU | 44 MiB | [`conformer-ctc-small-en-int8.onnx`](https://github.com/ghotriw/speech-align/releases/download/models-1/conformer-ctc-small-en-int8.onnx), SHA-256 `66cfde4ce0b6da9e1a4352e58f0c968f87da23070cf229c81ae0d520cddad2a2`. It is `model.int8.onnx` of [sherpa-onnx](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-ctc-en-conformer-small), unchanged |
 
-Both give the same times.
+Both give the same times. For on-device downloads, the
+[Hugging Face model repository](https://huggingface.co/ghotriw/speech-align-conformer-ctc-small-en)
+provides compiled `conformer.mlmodelc/` and `conformer.onnx`. On a Mac with Xcode,
+`python3 tools/model_pack.py build` prepares both from `models-1` in `.tmp/model-pack/conformer`.
+The `publish` command rebuilds the pack and uploads it with the Hugging Face CLI (`hf`).
 
 ## Platforms
 
