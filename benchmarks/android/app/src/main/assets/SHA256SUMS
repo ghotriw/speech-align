@@ -1,2 +1,2 @@
-66cfde4ce0b6da9e1a4352e58f0c968f87da23070cf229c81ae0d520cddad2a2  conformer-int8.onnx
+66cfde4ce0b6da9e1a4352e58f0c968f87da23070cf229c81ae0d520cddad2a2  conformer.onnx
 5849e0a19b9abfe8067d3615c1e6b7042b5a57b5fda296be79d4a4a0f30e9429  conformer-npu.onnx

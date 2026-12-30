@@ -10,7 +10,7 @@ use speech_align::{AlignOptions, Model, ModelOptions, align_file};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let text = std::fs::read_to_string("chapter.txt")?;
-    let mut model = Model::load("models/conformer-ctc-small-en-int8.onnx", &ModelOptions::default())?;
+    let mut model = Model::load("models/conformer.onnx", &ModelOptions::default())?;
     for word in align_file(&mut model, "chapter.mp3", &text, &AlignOptions::default())? {
         println!("{:.2} {:.2} {}", word.start, word.end, word.text);
     }
@@ -24,8 +24,8 @@ With Rust 1.92 or later, and a sentence from an audiobook that comes with the re
 
 ```sh
 git clone https://github.com/ghotriw/speech-align && cd speech-align
-curl -fL --create-dirs -o models/conformer-ctc-small-en-int8.onnx https://github.com/ghotriw/speech-align/releases/download/models-1/conformer-ctc-small-en-int8.onnx
-cargo run --release --example align -- models/conformer-ctc-small-en-int8.onnx examples/recording.wav examples/recording.txt
+curl -fL --create-dirs -o models/conformer.onnx https://huggingface.co/ghotriw/speech-align-conformer-ctc-small-en/resolve/50814cc873e91229b06d9028ddf2dfd61dfb66af/conformer.onnx
+cargo run --release --example align -- models/conformer.onnx examples/recording.wav examples/recording.txt
 ```
 
 It prints the start, end and score of every word:
@@ -52,13 +52,13 @@ CC-BY-4.0, and does not contain it. An app that ships the model has to name NVID
 
 | | Size | How to get it |
 |---|---|---|
-| Core ML, for iOS 18, macOS 15 and later | 26 MiB | [`conformer-ctc-small-en.mlpackage.zip`](https://github.com/ghotriw/speech-align/releases/download/models-1/conformer-ctc-small-en.mlpackage.zip), SHA-256 `ddb824c86611dfccf2bd079d14ed64da3c275c7d96db770277b78ab6f3bfba9d`. Xcode compiles it into your app; for the command line `xcrun coremlcompiler compile conformer-ctc-small-en.mlpackage models`. `tools/export_conformer.py` makes it |
-| ONNX, for Android and any CPU | 44 MiB | [`conformer-ctc-small-en-int8.onnx`](https://github.com/ghotriw/speech-align/releases/download/models-1/conformer-ctc-small-en-int8.onnx), SHA-256 `66cfde4ce0b6da9e1a4352e58f0c968f87da23070cf229c81ae0d520cddad2a2`. It is `model.int8.onnx` of [sherpa-onnx](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-ctc-en-conformer-small), unchanged |
+| Core ML, for iOS 18, macOS 15 and later | 26 MiB | [`conformer.mlpackage.zip`](https://huggingface.co/ghotriw/speech-align-conformer-ctc-small-en/resolve/50814cc873e91229b06d9028ddf2dfd61dfb66af/conformer.mlpackage.zip), SHA-256 `ddb824c86611dfccf2bd079d14ed64da3c275c7d96db770277b78ab6f3bfba9d`. Xcode compiles it into your app; for the command line `xcrun coremlcompiler compile conformer-ctc-small-en.mlpackage models`. `tools/export_conformer.py` makes it |
+| ONNX, for Android and any CPU | 44 MiB | [`conformer.onnx`](https://huggingface.co/ghotriw/speech-align-conformer-ctc-small-en/resolve/50814cc873e91229b06d9028ddf2dfd61dfb66af/conformer.onnx), SHA-256 `66cfde4ce0b6da9e1a4352e58f0c968f87da23070cf229c81ae0d520cddad2a2`. It is `model.int8.onnx` of [sherpa-onnx](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-ctc-en-conformer-small), unchanged |
 
 Both give the same times. For on-device downloads, the
 [Hugging Face model repository](https://huggingface.co/ghotriw/speech-align-conformer-ctc-small-en)
 provides compiled `conformer.mlmodelc/` and `conformer.onnx`. On a Mac with Xcode,
-`python3 tools/model_pack.py build` prepares both from `models-1` in `.tmp/model-pack/conformer`.
+`python3 tools/model_pack.py build` prepares all the formats in `.tmp/model-pack/conformer`.
 The `publish` command rebuilds the pack and uploads it with the Hugging Face CLI (`hf`).
 
 ## Platforms

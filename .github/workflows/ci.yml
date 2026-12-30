@@ -44,18 +44,18 @@ jobs:
 
       - name: Test with a real model
         run: |
-          curl -fL --retry 3 --create-dirs -o models/conformer-ctc-small-en-int8.onnx \
-            https://github.com/ghotriw/speech-align/releases/download/models-1/conformer-ctc-small-en-int8.onnx
-          echo "66cfde4ce0b6da9e1a4352e58f0c968f87da23070cf229c81ae0d520cddad2a2  models/conformer-ctc-small-en-int8.onnx" | shasum -a 256 -c
-          MODEL=models/conformer-ctc-small-en-int8.onnx cargo test --locked --test recording -- --ignored
+          curl -fL --retry 3 --create-dirs -o models/conformer.onnx \
+            https://huggingface.co/ghotriw/speech-align-conformer-ctc-small-en/resolve/50814cc873e91229b06d9028ddf2dfd61dfb66af/conformer.onnx
+          echo "66cfde4ce0b6da9e1a4352e58f0c968f87da23070cf229c81ae0d520cddad2a2  models/conformer.onnx" | shasum -a 256 -c
+          MODEL=models/conformer.onnx cargo test --locked --test recording -- --ignored
 
       - name: Test with the Core ML model
         if: runner.os == 'macOS'
         run: |
-          curl -fL --retry 3 -o conformer-ctc-small-en.mlpackage.zip \
-            https://github.com/ghotriw/speech-align/releases/download/models-1/conformer-ctc-small-en.mlpackage.zip
-          echo "ddb824c86611dfccf2bd079d14ed64da3c275c7d96db770277b78ab6f3bfba9d  conformer-ctc-small-en.mlpackage.zip" | shasum -a 256 -c
-          unzip -q conformer-ctc-small-en.mlpackage.zip
+          curl -fL --retry 3 -o conformer.mlpackage.zip \
+            https://huggingface.co/ghotriw/speech-align-conformer-ctc-small-en/resolve/50814cc873e91229b06d9028ddf2dfd61dfb66af/conformer.mlpackage.zip
+          echo "ddb824c86611dfccf2bd079d14ed64da3c275c7d96db770277b78ab6f3bfba9d  conformer.mlpackage.zip" | shasum -a 256 -c
+          unzip -q conformer.mlpackage.zip
           xcrun coremlcompiler compile conformer-ctc-small-en.mlpackage models
           MODEL=models/conformer-ctc-small-en.mlmodelc cargo test --locked --test recording -- --ignored
 

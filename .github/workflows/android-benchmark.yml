@@ -1,6 +1,6 @@
 name: Android benchmark
 
-# It downloads 100 MB of models from the release benchmark-models-2, so it runs only when the app changes.
+# It downloads 100 MB of models from Hugging Face, so it runs only when the app changes.
 on:
   push:
     branches: [main]

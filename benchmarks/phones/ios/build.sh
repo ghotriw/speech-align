@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")"
 mkdir -p Fixtures
-cp -c ../../../models/conformer-ctc-small-en-int8.onnx Fixtures/conformer.onnx
+cp -c ../../../models/conformer.onnx Fixtures/conformer.onnx
 rm -rf Fixtures/conformer.mlmodelc
 xcrun coremlcompiler compile ../../../models/conformer-ctc-small-en.mlpackage Fixtures >/dev/null
 mv Fixtures/conformer-ctc-small-en.mlmodelc Fixtures/conformer.mlmodelc

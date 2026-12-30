@@ -30,7 +30,7 @@ dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0")
 }
 
-val models = listOf("conformer-npu.onnx", "conformer-int8.onnx")
+val models = listOf("conformer-npu.onnx", "conformer.onnx")
 tasks.named("preBuild") {
     doFirst {
         val missing = models.filterNot { file("src/main/assets/$it").exists() }

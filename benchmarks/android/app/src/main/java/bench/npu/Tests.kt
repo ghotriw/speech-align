@@ -13,7 +13,7 @@ val isSnapdragon: Boolean
 
 val tests = listOf(
     Test("conformer-npu", "Conformer, Snapdragon NPU", "conformer-npu", Engine.SNAPDRAGON_NPU),
-    Test("conformer-cpu", "Conformer, CPU", "conformer-int8", Engine.CPU),
+    Test("conformer-cpu", "Conformer, CPU", "conformer", Engine.CPU),
 )
 
 /** The tests this phone can run. */

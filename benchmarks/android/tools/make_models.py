@@ -19,7 +19,7 @@ from conformer import COLUMNS, example, features, fixed_conformer
 source = Path(sys.argv[1])
 out = Path(__file__).parent.parent / "app/src/main/assets"
 fixed_conformer(source / "model.onnx", out / "conformer-npu.onnx")
-(out / "conformer-int8.onnx").write_bytes((source / "model.int8.onnx").read_bytes())
+(out / "conformer.onnx").write_bytes((source / "model.int8.onnx").read_bytes())
 spectrum = features(example()).astype("<f4")
 spectrum.tofile(out / "conformer.input")
 
